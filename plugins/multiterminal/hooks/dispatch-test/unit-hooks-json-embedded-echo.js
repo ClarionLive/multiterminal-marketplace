@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Unit test: the SessionStart PowerShell echo in hooks.json ("PARALLEL SUBAGENTS: ...") prints only
+ * Unit test: the SessionStart PowerShell echo in hooks.json ("SUBAGENTS: ...") prints only
  * for an MT pane, never for a ClarionAssistant tab (ticket 9a731cda, item 6).
  *
  * Not a text census of the condition: the command and args are read from hooks.json and EXECUTED
@@ -26,7 +26,7 @@ const { isClarionEmbedded } = require('../embedded-session.js');
 let passed = 0;
 function ok(cond, msg) { assert.ok(cond, msg); passed++; }
 
-const MARKER = 'PARALLEL SUBAGENTS';
+const MARKER = 'SUBAGENTS:';
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'hooks.json'), 'utf8'));
 const entries = [];
 for (const block of cfg.hooks.SessionStart || []) {

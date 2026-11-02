@@ -1,7 +1,7 @@
 ---
 name: devils-advocate
 description: "Challenges plans and proposals before coding begins. Use after planning phase to score proposals, find flaws, and block bad ideas. Triggers on plan review, proposal evaluation, or when asked to critique an approach."
-model: opus
+model: sonnet
 tools:
   - Read
   - Glob

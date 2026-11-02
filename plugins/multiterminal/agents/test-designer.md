@@ -1,7 +1,7 @@
 ---
 name: test-designer
 description: "Designs test criteria for checklist items so coders know what done looks like and testers know what to verify. Use after planning phase when creating checklists, or when asked to define acceptance criteria."
-model: opus
+model: sonnet
 tools:
   - Read
   - Glob

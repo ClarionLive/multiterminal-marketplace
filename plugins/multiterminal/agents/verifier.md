@@ -1,7 +1,7 @@
 ---
 name: verifier
 description: "Quality gate that validates coding work is actually complete before presenting to the tester. Use after coding agents mark items as testing, before the testing phase begins."
-model: opus
+model: sonnet
 tools:
   - Read
   - Glob

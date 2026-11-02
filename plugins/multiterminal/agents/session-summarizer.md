@@ -1,7 +1,7 @@
 ---
 name: session-summarizer
 description: "Generates concise session recaps from raw session messages. Spawned at session start when no cached summary exists. Saves the summary to SQLite for future sessions."
-model: opus
+model: haiku
 tools:
   - Read
   - Glob

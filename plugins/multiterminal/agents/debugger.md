@@ -1,7 +1,7 @@
 ---
 name: debugger
 description: "Root cause analyst for failed tests and bugs. Use when testing reveals failures that need diagnosis before fixing. Traces data flow, identifies root causes, and produces targeted fix instructions."
-model: opus
+model: sonnet
 tools:
   - Read
   - Glob

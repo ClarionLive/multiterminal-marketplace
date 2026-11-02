@@ -1,7 +1,7 @@
 ---
 name: session-distiller
 description: "Compresses session learnings into persistent memory files. Use at session end or when asked to distill/save learnings from the current session."
-model: opus
+model: sonnet
 tools:
   - Read
   - Write

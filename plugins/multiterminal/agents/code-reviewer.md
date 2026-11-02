@@ -1,7 +1,7 @@
 ---
 name: code-reviewer
 description: "Reviews code quality, patterns, naming, duplication, and consistency with codebase conventions. Use after verifier passes (build OK, implementation present) and before or parallel with security-auditor. Fills the quality gap between completeness checks and security checks."
-model: opus
+model: sonnet
 tools:
   - Read
   - Glob

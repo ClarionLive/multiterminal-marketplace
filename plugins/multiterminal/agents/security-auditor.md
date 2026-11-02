@@ -1,7 +1,7 @@
 ---
 name: security-auditor
 description: "Scans code changes for security vulnerabilities. Use during code review phase or on-demand when security concerns arise. Checks for OWASP Top 10, injection attacks, XSS, and architecture-specific risks."
-model: opus
+model: sonnet
 tools:
   - Read
   - Glob
