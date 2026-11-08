@@ -1051,15 +1051,21 @@ async function buildStartupPrefetchBlock(ctx, deps = {}) {
 // task and check in with that PM by name. MT is still asked to give it a turn (the same inject the
 // normal /clear path makes), with text that says what to do, so nobody has to answer for it.
 
-// The spawner's name as printed: one line, at most 64 characters. MT writes it, but it is an
-// environment variable and ends up in hook output and in typed terminal input.
+// The spawner's name as printed: one line of plain text, at most 64 characters. MT writes it, but
+// it is an environment variable and ends up in hook output and in input MT types into the pane, so
+// control characters (ESC, Ctrl-C) and double quotes (which would end the quoted name in the
+// SendMessage instruction) are removed.
 function helperPmName(spawner) {
-  return String(spawner || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 64);
+  return String(spawner || '').replace(/[\x00-\x1f\x7f"]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 64);
 }
 
 // What a helper's SessionStart prints after /clear.
-function helperClearLines(terminalName, spawner, env, sessionId) {
+// jobPending: MT says a spawn job is still waiting for this helper (it cleared before collecting it).
+function helperClearLines(terminalName, spawner, env, sessionId, jobPending) {
   const pm = helperPmName(spawner);
+  const job = jobPending
+    ? [`0. First call get_my_spawn_job: ${pm} gave you a job when spawning you and you have not collected it yet. Carry it out, then do the steps below.`]
+    : [];
   return [
     `## Spawned Agent: ${terminalName} (context cleared)`,
     `Spawned by: ${pm}`,
@@ -1070,6 +1076,7 @@ function helperClearLines(terminalName, spawner, env, sessionId) {
     `CLAUDE_SESSION_ID=${sessionId || ''}`,
     '',
     `You are a helper working for your PM, ${pm}, and you just cleared your context. Do NOT run /multiterminal:session-start, do not show a menu and do not wait for the user. Instead, now:`,
+    ...job,
     `1. Call get_my_active_task(agentName="${terminalName}"). If you have an active task, read its continuation notes and checklist and enter its worktree (get_active_worktree).`,
     `2. Check in with ${pm} with SendMessage (to: "${pm}"): say your context was cleared, and what you are resuming, or that you have no active task and ask what to do next.`,
     `3. If you have an active task, carry on with it without waiting for a reply. If you do not, wait for ${pm}'s reply.`,
@@ -1078,7 +1085,7 @@ function helperClearLines(terminalName, spawner, env, sessionId) {
 
 // The text MT types into the helper's pane to give it a turn.
 function helperClearPrompt(spawner) {
-  return `[MultiTerminal] Your context was cleared. Check in with your PM, ${helperPmName(spawner)}, and carry on with your task.`;
+  return `[MultiTerminal] Your context was cleared. Check in with your PM, ${helperPmName(spawner)}, and follow the instructions MultiTerminal gave you at the start of this session.`;
 }
 
 // Asks MT to type `text` into this terminal after /clear (task be599e08). Never throws; at most 3s.
@@ -1303,7 +1310,8 @@ async function main() {
       // A spawned helper after /clear (ticket 0c7da186): no menu; it checks in with its PM by name.
       // Before that ticket it took the normal path below and stopped on the session-start menu.
       if (isSpawnedAgent && hookData.source === 'clear') {
-        for (const line of helperClearLines(terminalName, spawnerName, process.env, sessionId)) console.log(line);
+        const clearJobStatus = await probeSpawnJobStatus(process.env.MULTITERMINAL_DOC_ID);
+        for (const line of helperClearLines(terminalName, spawnerName, process.env, sessionId, clearJobStatus === 'pending')) console.log(line);
         await postClearInject(terminalName, sessionId, helperClearPrompt(spawnerName));
         dtrace('STEP 3c: spawned helper /clear, PM check-in printed, no AUTO-RUN');
         break;

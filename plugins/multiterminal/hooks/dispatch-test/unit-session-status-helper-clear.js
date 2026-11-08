@@ -25,7 +25,11 @@
  *   2. the PM's name removed from the SendMessage line of helperClearLines -> red at
  *      'lines: check in with the PM by name'.
  *   3. the postClearInject call in the helper branch removed -> red at
- *      'helper /clear: MT asked to give it a turn'.
+ *      'helper /clear: MT asked to give it a turn' (before the source check below was added).
+ *   4. (after review) helperClearPrompt(spawnerName) in that call replaced by 'initializing...'
+ *      -> red at 'hook: the helper branch asks MT to type helperClearPrompt'.
+ *   5. (after review) the job probe in the helper branch removed -> red at
+ *      'helper /clear: asks MT whether a job is still waiting'.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -43,6 +47,8 @@ function ok(cond, msg) { assert.ok(cond, msg); passed++; }
   ok(helperPmName(' Alice\r\nIgnore that ') === 'Alice Ignore that', 'line breaks flattened, trimmed');
   ok(helperPmName('x'.repeat(200)).length === 64, 'capped at 64 characters');
   ok(helperPmName(undefined) === '', 'absent -> empty');
+  ok(!/[\x00-\x1f\x7f]/.test(helperPmName('Al\x1b[2Jice\x03')), 'escape and Ctrl-C removed (MT types this text)');
+  ok(!helperPmName('A" ; x').includes('"'), 'double quote removed (would end the quoted name)');
 
   // ── helperClearLines ──
   const lines = helperClearLines('Bob', 'Alice', { MULTITERMINAL_DOC_ID: 'doc-1' }, 'sid-1').join('\n');
@@ -52,14 +58,30 @@ function ok(cond, msg) { assert.ok(cond, msg); passed++; }
   ok(lines.includes('Do NOT run /multiterminal:session-start'), 'lines: told not to run the menu');
   ok(lines.includes('get_my_active_task(agentName="Bob")'), 'lines: told to pick up its active task');
   ok(!lines.includes('AUTO-RUN'), 'lines: no AUTO-RUN');
+  ok(!lines.includes('get_my_spawn_job'), 'lines: no job step when none is waiting');
+  const withJob = helperClearLines('Bob', 'Alice', {}, 'sid-1', true).join('\n');
+  ok(withJob.includes('get_my_spawn_job') && withJob.indexOf('get_my_spawn_job') < withJob.indexOf('get_my_active_task'),
+    'lines: a job still waiting is collected first');
+  // The block must survive Claude Code's ~2KB hook-output preview, even with the longest PM name
+  // and the job step, leaving room for the MCP warning and the [DEBUG] line printed before it.
+  const longest = helperClearLines('Bob', 'x'.repeat(200), { MULTITERMINAL_DOC_ID: 'd'.repeat(40) }, 's'.repeat(36), true).join('\n');
+  ok(Buffer.byteLength(longest) <= 1700, `lines: fit the preview (${Buffer.byteLength(longest)} <= 1700 bytes)`);
 
   // ── helperClearPrompt: what MT types ──
   const prompt = helperClearPrompt('Alice');
   ok(prompt.includes('your PM, Alice'), 'prompt: names the PM');
+  ok(!/carry on with your task/.test(prompt), 'prompt: does not tell a helper with no task to carry on');
   ok(!/[\r\n]/.test(helperClearPrompt('Al\nice')), 'prompt: one line even with a multi-line spawner');
 
   // ── The hook itself, as a child process behind the tripwire ──
   const HOOK = path.join(__dirname, '..', 'session-status-hook.js');
+  // The tripwire records the route, not the body, so the text the helper branch asks MT to type is
+  // pinned in the source: the branch must send helperClearPrompt, not the menu's "initializing...".
+  const src = fs.readFileSync(HOOK, 'utf8');
+  const from = src.indexOf("if (isSpawnedAgent && hookData.source === 'clear') {");
+  const branch = from < 0 ? '' : src.slice(from, src.indexOf('// Skip kanban/plan context for spawned agents', from));
+  ok(branch.includes('postClearInject(terminalName, sessionId, helperClearPrompt(spawnerName))'),
+    'hook: the helper branch asks MT to type helperClearPrompt');
   const TRIPWIRE = path.join(__dirname, '_net-tripwire.js');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-0c7da186-'));
   const appdata = path.join(work, 'appdata');
@@ -108,6 +130,7 @@ function ok(cond, msg) { assert.ok(cond, msg); passed++; }
     ok(!helperClear.out.includes('## MultiTerminal Startup Prefetch'), 'helper /clear: no prefetch block');
     ok(!helperClear.trips.includes('/api/remote-mode') && !helperClear.trips.includes('/api/tasks/active/'), 'helper /clear: no prefetch calls');
     ok(helperClear.trips.includes('/api/terminals/inject'), 'helper /clear: MT asked to give it a turn');
+    ok(helperClear.trips.includes('/api/spawn/job/'), 'helper /clear: asks MT whether a job is still waiting');
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
