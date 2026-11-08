@@ -12,6 +12,10 @@ Lightweight session startup menu. Establishes identity, registers session in lif
 
 ## Instructions
 
+### Spawned helpers: never show this menu
+
+If the SessionStart context has a `## Spawned Agent:` block, or `$MULTITERMINAL_SPAWNER` is set, you are a helper working for that agent (your PM). Stop here: do not greet, show the menu or wait for the user. Follow the Spawned Agent block instead. After a /clear that means: call get_my_active_task, check in with your PM by name with SendMessage, and carry on with your active task; with no active task, wait for the PM's reply (ticket 0c7da186).
+
 ### 0. Fast Path: the Startup Prefetch Block
 
 The SessionStart hook may already have fetched everything the greeting needs. Look for this block right after the identity block (task 54005ee7):

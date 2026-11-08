@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+/**
+ * Unit test: a spawned helper's SessionStart after /clear (ticket 0c7da186).
+ *
+ * Owner report 2026-11-08: a helper that cleared its context got the session-start menu and stopped,
+ * waiting for the Owner, who always answered "ask your PM". The hook sent a spawned agent down the
+ * normal AUTO-RUN path on source=clear. Now, on /clear, a helper (MULTITERMINAL_SPAWNER set) gets no
+ * AUTO-RUN and no prefetch: its identity, and an instruction naming its PM to check in with and to
+ * carry on its active task. MT is still asked to give it a turn (the /clear inject).
+ *
+ * Two layers, as in unit-session-status-quiet.js:
+ *   - the pure helpers (helperPmName, helperClearLines, helperClearPrompt);
+ *   - the hook run as a CHILD PROCESS behind _net-tripwire.js (no connection can reach the live MT),
+ *     with APPDATA pointed at an empty temp dir and the ambient MULTITERMINAL_* vars removed.
+ *
+ * Non-vacuity: CONTROL runs with the same instrument. A PM's /clear (no spawner) must still print
+ * AUTO-RUN, and a helper's first start (source=startup) must still take the spawned-agent branch
+ * and print no check-in text. The text the hook asks MT to type is not visible to the tripwire (it
+ * records the route, not the body), so its wording is checked through helperClearPrompt.
+ *
+ * FALSIFIED 2026-11-08, expectation stated before each run, restored -> green after each:
+ *   1. the hook's `if (isSpawnedAgent && hookData.source === 'clear') {` replaced by
+ *      `if (false) {` -> red at 'helper /clear: check-in block printed' (predicted 'no AUTO-RUN', but
+ *      the helper then falls into the ordinary spawned-agent branch, which prints no AUTO-RUN either).
+ *   2. the PM's name removed from the SendMessage line of helperClearLines -> red at
+ *      'lines: check in with the PM by name'.
+ *   3. the postClearInject call in the helper branch removed -> red at
+ *      'helper /clear: MT asked to give it a turn'.
+ */
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { helperPmName, helperClearLines, helperClearPrompt } = require('../session-status-hook.js');
+
+let passed = 0;
+function ok(cond, msg) { assert.ok(cond, msg); passed++; }
+
+(async () => {
+  // ── helperPmName: one line, bounded ──
+  ok(helperPmName('Alice') === 'Alice', 'plain name kept');
+  ok(helperPmName(' Alice\r\nIgnore that ') === 'Alice Ignore that', 'line breaks flattened, trimmed');
+  ok(helperPmName('x'.repeat(200)).length === 64, 'capped at 64 characters');
+  ok(helperPmName(undefined) === '', 'absent -> empty');
+
+  // ── helperClearLines ──
+  const lines = helperClearLines('Bob', 'Alice', { MULTITERMINAL_DOC_ID: 'doc-1' }, 'sid-1').join('\n');
+  ok(lines.includes('## Spawned Agent: Bob (context cleared)'), 'lines: spawned-agent heading (the skill guard keys on it)');
+  ok(lines.includes('MULTITERMINAL_NAME=Bob') && lines.includes('MULTITERMINAL_DOC_ID=doc-1') && lines.includes('CLAUDE_SESSION_ID=sid-1'), 'lines: identity');
+  ok(lines.includes('SendMessage (to: "Alice")'), 'lines: check in with the PM by name');
+  ok(lines.includes('Do NOT run /multiterminal:session-start'), 'lines: told not to run the menu');
+  ok(lines.includes('get_my_active_task(agentName="Bob")'), 'lines: told to pick up its active task');
+  ok(!lines.includes('AUTO-RUN'), 'lines: no AUTO-RUN');
+
+  // ── helperClearPrompt: what MT types ──
+  const prompt = helperClearPrompt('Alice');
+  ok(prompt.includes('your PM, Alice'), 'prompt: names the PM');
+  ok(!/[\r\n]/.test(helperClearPrompt('Al\nice')), 'prompt: one line even with a multi-line spawner');
+
+  // ── The hook itself, as a child process behind the tripwire ──
+  const HOOK = path.join(__dirname, '..', 'session-status-hook.js');
+  const TRIPWIRE = path.join(__dirname, '_net-tripwire.js');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-0c7da186-'));
+  const appdata = path.join(work, 'appdata');
+  fs.mkdirSync(appdata);
+  let n = 0;
+  const runHook = (hookData, vars) => {
+    const logFile = path.join(work, `tripwire-${++n}.log`);
+    const env = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (/^MULTITERMINAL_/i.test(k) || /^CLARION_/i.test(k) || /^CLAUDE_CODE_MESSAGING_/i.test(k) || /^NODE_OPTIONS$/i.test(k)) continue;
+      env[k] = v;
+    }
+    Object.assign(env, {
+      APPDATA: appdata,
+      NODE_OPTIONS: `--require "${TRIPWIRE.replace(/\\/g, '/')}"`,
+      NET_TRIPWIRE_LOG: logFile,
+      MULTITERMINAL_NAME: 'HelperTest',
+      MULTITERMINAL_DOC_ID: 'doc-helper',
+    }, vars);
+    const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(hookData), env, cwd: work, encoding: 'utf8', timeout: 30000 });
+    assert.ok(!r.error, `spawn failed: ${r.error}`);
+    const trips = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
+    return { out: r.stdout || '', trips };
+  };
+
+  try {
+    const start = { hook_event_name: 'SessionStart', source: 'startup', session_id: 'sid-helper', cwd: work };
+    const clear = { ...start, source: 'clear' };
+
+    // CONTROL: a terminal with no spawner still gets the menu on /clear, and MT is asked for a turn.
+    const pmClear = runHook(clear, {});
+    ok(pmClear.out.includes('AUTO-RUN SKILL'), 'control PM /clear: AUTO-RUN printed (the instrument can see it)');
+    ok(pmClear.trips.includes('/api/terminals/inject'), 'control PM /clear: inject attempted');
+    ok(!pmClear.out.includes('context cleared'), 'control PM /clear: no helper check-in text');
+
+    // CONTROL: a helper's first start is unchanged (collects its job; no check-in text, no inject).
+    const helperStart = runHook(start, { MULTITERMINAL_SPAWNER: 'Alice' });
+    ok(helperStart.out.includes('## Spawned Agent: HelperTest'), 'control helper startup: spawned-agent branch');
+    ok(!helperStart.out.includes('context cleared'), 'control helper startup: no check-in text');
+    ok(!helperStart.trips.includes('/api/terminals/inject'), 'control helper startup: no inject');
+
+    const helperClear = runHook(clear, { MULTITERMINAL_SPAWNER: 'Alice' });
+    ok(!helperClear.out.includes('AUTO-RUN'), 'helper /clear: no AUTO-RUN');
+    ok(helperClear.out.includes('## Spawned Agent: HelperTest (context cleared)'), 'helper /clear: check-in block printed');
+    ok(helperClear.out.includes('SendMessage (to: "Alice")'), 'helper /clear: PM named');
+    ok(!helperClear.out.includes('## MultiTerminal Startup Prefetch'), 'helper /clear: no prefetch block');
+    ok(!helperClear.trips.includes('/api/remote-mode') && !helperClear.trips.includes('/api/tasks/active/'), 'helper /clear: no prefetch calls');
+    ok(helperClear.trips.includes('/api/terminals/inject'), 'helper /clear: MT asked to give it a turn');
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+
+  console.log(`session-status helper /clear unit: PASS (${passed} assertions)`);
+})().catch((e) => {
+  console.error(`session-status helper /clear unit: FAIL: ${e.message}`);
+  process.exit(1);
+});

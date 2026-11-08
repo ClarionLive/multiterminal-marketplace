@@ -1043,6 +1043,70 @@ async function buildStartupPrefetchBlock(ctx, deps = {}) {
   return block;
 }
 
+// ─── A spawned helper after /clear (ticket 0c7da186) ──────────────────────────────────────────────
+// Owner report 2026-11-08: a helper that cleared its own context got the session-start menu
+// (Continue / New task / Pick a task / Just chat) and stopped, waiting for the Owner, who always
+// answered "ask your PM". A helper works for the agent that spawned it (MULTITERMINAL_SPAWNER), so on
+// /clear it gets no AUTO-RUN and no menu: only its identity and an instruction to pick up its active
+// task and check in with that PM by name. MT is still asked to give it a turn (the same inject the
+// normal /clear path makes), with text that says what to do, so nobody has to answer for it.
+
+// The spawner's name as printed: one line, at most 64 characters. MT writes it, but it is an
+// environment variable and ends up in hook output and in typed terminal input.
+function helperPmName(spawner) {
+  return String(spawner || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 64);
+}
+
+// What a helper's SessionStart prints after /clear.
+function helperClearLines(terminalName, spawner, env, sessionId) {
+  const pm = helperPmName(spawner);
+  return [
+    `## Spawned Agent: ${terminalName} (context cleared)`,
+    `Spawned by: ${pm}`,
+    '',
+    '## MultiTerminal Identity (authoritative — from SessionStart hook)',
+    `MULTITERMINAL_NAME=${terminalName}`,
+    `MULTITERMINAL_DOC_ID=${(env && env.MULTITERMINAL_DOC_ID) || ''}`,
+    `CLAUDE_SESSION_ID=${sessionId || ''}`,
+    '',
+    `You are a helper working for your PM, ${pm}, and you just cleared your context. Do NOT run /multiterminal:session-start, do not show a menu and do not wait for the user. Instead, now:`,
+    `1. Call get_my_active_task(agentName="${terminalName}"). If you have an active task, read its continuation notes and checklist and enter its worktree (get_active_worktree).`,
+    `2. Check in with ${pm} with SendMessage (to: "${pm}"): say your context was cleared, and what you are resuming, or that you have no active task and ask what to do next.`,
+    `3. If you have an active task, carry on with it without waiting for a reply. If you do not, wait for ${pm}'s reply.`,
+  ];
+}
+
+// The text MT types into the helper's pane to give it a turn.
+function helperClearPrompt(spawner) {
+  return `[MultiTerminal] Your context was cleared. Check in with your PM, ${helperPmName(spawner)}, and carry on with your task.`;
+}
+
+// Asks MT to type `text` into this terminal after /clear (task be599e08). Never throws; at most 3s.
+function postClearInject(terminalName, sessionId, text) {
+  return new Promise((resolve) => {
+    try {
+      const http = require('http');
+      const payload = JSON.stringify({ agentName: terminalName, sessionId: sessionId, text });
+      const req = http.request({
+        hostname: 'localhost',
+        port: 5050,
+        path: '/api/terminals/inject',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+        timeout: 3000
+      }, (res) => { res.on('data', () => {}); res.on('end', () => resolve()); });
+      req.on('error', () => resolve());
+      req.on('timeout', () => { req.destroy(); resolve(); });
+      req.write(payload);
+      req.end();
+      dtrace(`STEP 5b: posted /api/terminals/inject (${text.slice(0, 40)}) for /clear`);
+    } catch (e) {
+      dtrace('STEP 5b: inject POST failed: ' + e.message);
+      resolve();
+    }
+  });
+}
+
 // ─── Quiet start (GitHub #34, task e0fa9d90) ───────────────────────────────────────────────────────
 // A project can be set to "Quiet start" in MultiTerminal. Its terminals then only get into their
 // folder and register their identity: no AUTO-RUN of /multiterminal:session-start, no prefetch, no
@@ -1236,9 +1300,17 @@ async function main() {
       const mcpWarning = await mcpWarningPending; // '' when all is well; never rejects
       if (mcpWarning) console.log(`${mcpWarning}\n`);
 
+      // A spawned helper after /clear (ticket 0c7da186): no menu; it checks in with its PM by name.
+      // Before that ticket it took the normal path below and stopped on the session-start menu.
+      if (isSpawnedAgent && hookData.source === 'clear') {
+        for (const line of helperClearLines(terminalName, spawnerName, process.env, sessionId)) console.log(line);
+        await postClearInject(terminalName, sessionId, helperClearPrompt(spawnerName));
+        dtrace('STEP 3c: spawned helper /clear, PM check-in printed, no AUTO-RUN');
+        break;
+      }
+
       // Skip kanban/plan context for spawned agents (they have specific tasks from spawner)
-      // But NOT on /clear — user explicitly wants a fresh start with session-start menu
-      if (isSpawnedAgent && hookData.source !== 'clear') {
+      if (isSpawnedAgent) {
         console.log(`## Spawned Agent: ${terminalName}`);
         console.log(`Spawned by: ${spawnerName}`);
 
@@ -1292,28 +1364,7 @@ async function main() {
       // /multiterminal:session-start. Awaited (so the POST flushes before the hook process
       // exits) but never throws and never blocks startup beyond a short timeout.
       if (hookData.source === 'clear') {
-        await new Promise((resolve) => {
-          try {
-            const http = require('http');
-            const payload = JSON.stringify({ agentName: terminalName, sessionId: sessionId, text: 'initializing...' });
-            const req = http.request({
-              hostname: 'localhost',
-              port: 5050,
-              path: '/api/terminals/inject',
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
-              timeout: 3000
-            }, (res) => { res.on('data', () => {}); res.on('end', () => resolve()); });
-            req.on('error', () => resolve());
-            req.on('timeout', () => { req.destroy(); resolve(); });
-            req.write(payload);
-            req.end();
-            dtrace('STEP 5b: posted /api/terminals/inject (initializing...) for /clear');
-          } catch (e) {
-            dtrace('STEP 5b: inject POST failed: ' + e.message);
-            resolve();
-          }
-        });
+        await postClearInject(terminalName, sessionId, 'initializing...');
       }
 
       // Surface identity (esp. CLAUDE_SESSION_ID) via additionalContext. Claude Code
@@ -1543,4 +1594,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { resolveHookProjectId, projectManagerRoleLines, messagingCredentials, buildStartupPrefetchBlock, PREFETCH_MAX_BYTES, isSharedPlaceholderName, releaseOnSessionEnd, postSessionStartCredentials, credentialOwner, credentialsBody, postMessagingCredentials, isQuietStart, quietStartLines, registerQuietSession, fetchQuietWorktree };
+module.exports = { resolveHookProjectId, projectManagerRoleLines, messagingCredentials, buildStartupPrefetchBlock, PREFETCH_MAX_BYTES, isSharedPlaceholderName, releaseOnSessionEnd, postSessionStartCredentials, credentialOwner, credentialsBody, postMessagingCredentials, isQuietStart, quietStartLines, registerQuietSession, fetchQuietWorktree, helperPmName, helperClearLines, helperClearPrompt };
