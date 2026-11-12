@@ -5,8 +5,9 @@
  * everything else; data heredocs are not commands; the PowerShell findings of
  * ticket 50ede38a pipeline run 2.
  *
- * Most cases run against a made-up process table (TABLE below) through run()'s
- * test-only killEnv, so they do not depend on what is running. The REAL section
+ * Most cases run against a made-up process table (ROWS below) through the
+ * test-only killEnv option of run() (MultiTerminal) or decide()
+ * (ClarionAssistant), so they do not depend on what is running. The REAL section
  * then starts a child process of its own (a node sleep), reads this machine's
  * process table, and checks the same rules against it. It never kills anything
  * except that child, and only by child.kill() at the end.
@@ -20,7 +21,13 @@ const { spawn } = require('child_process');
 
 const hookPath = path.resolve(process.argv[2] || path.join(__dirname, '..', 'safety-hook.js'));
 delete process.env.MT_SAFETY_NO_PROCESS_TABLE;
-const { run } = require(hookPath);
+// The MultiTerminal copy exports run() (dispatcher-style); the ClarionAssistant
+// copy exports decide(). This file is byte-identical in both plugins.
+const hook = require(hookPath);
+const run = hook.run || ((data, opts) => {
+  const result = hook.decide(data, opts);
+  return { stdout: result ? JSON.stringify(result) : '' };
+});
 
 // pid, ppid, start time, name. Start times matter: a parent link counts only
 // when the parent started no later than the child.

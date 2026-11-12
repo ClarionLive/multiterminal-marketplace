@@ -580,7 +580,10 @@ const SYSTEM_PROCESS_NAMES = new Set([
   'fontdrvhost',
 ]);
 const REMOTE_KILL = /\b(?:ssh|Invoke-Command|icm|Enter-PSSession|New-PSSession|psexec|paexec|winrs)\b|\s-(?:ComputerName|CimSession|cn)\b/i;
-const PROCESS_TABLE_TIMEOUT_MS = 5000;
+// 3 s: well inside the ClarionAssistant copy's 10 s hook timeout, past which
+// Claude Code drops the hook's answer and the call goes ahead unchecked. A
+// slower read asks.
+const PROCESS_TABLE_TIMEOUT_MS = 3000;
 const KILL_DENY_REASON =
   'Blocked: this command would end MultiTerminal or a Claude Code session (%s). Agents are never allowed to ' +
   'do that and the Owner will not approve it. Stop your own work another way: end your own background ' +
