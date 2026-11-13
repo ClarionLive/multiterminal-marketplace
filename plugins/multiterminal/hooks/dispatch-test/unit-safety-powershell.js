@@ -27,7 +27,8 @@
  *
  * Run against another copy of the hook with
  *   node unit-safety-powershell.js <path-to-safety-hook.js>
- * (that copy must export run()). This file collects every failing case before
+ * (that copy must export run(), as this plugin's does, or decide(), as the
+ * ClarionAssistant copy does). This file collects every failing case before
  * exiting, so a mutation run reports exactly which cases went red.
  */
 const path = require('path');
@@ -37,7 +38,11 @@ process.env.MT_SAFETY_NO_PROCESS_TABLE = '1';
 const { spawnSync } = require('child_process');
 
 const hookPath = path.resolve(process.argv[2] || path.join(__dirname, '..', 'safety-hook.js'));
-const { run } = require(hookPath);
+const hook = require(hookPath);
+const run = hook.run || ((data) => {
+  const result = hook.decide(data);
+  return { stdout: result ? JSON.stringify(result) : '' };
+});
 
 const KILL = 'Process termination detected';
 
