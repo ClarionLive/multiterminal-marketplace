@@ -227,7 +227,7 @@ save_task_report(
 
 Set `VERIFIER_VERDICT = <PASS|FAIL>` and `VERIFIER_REPORT = <full report text>`.
 
-Then close it: `TaskStop(task_id="Verifier")`. A named subagent stays open after it reports, and nothing else closes it (ticket b3590495). A re-run spawns a fresh one.
+Then close it: `TaskStop(task_id="<the name you gave it>")`, e.g. `Verifier`. A named subagent stays open after it reports, and nothing else closes it (ticket b3590495). A re-run spawns a fresh one.
 
 #### 2.C `verifier === "codex"` — route via Codex
 
