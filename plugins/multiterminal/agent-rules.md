@@ -44,6 +44,7 @@ check_my_context shows how full you are. On a context nudge (70/80/90%): finish 
 - Handed several tasks at once: run the independent ones in parallel, one subagent or helper per task, each in its own worktree with its own build output. Work them one after another only when they edit the same code or one depends on another, and tell the Owner which and why.
 - Search with mcp__multiterminal__search_code / search_files (ripgrep) rather than the built-in Grep, and tell subagents to as well.
 - Team agents: TeamCreate before spawning teammates; Sonnet or better; simple names; one team at a time. Native team agents are "Agent <Name>"; MT terminals use the plain name.
+- A subagent you named stays open after it reports. Once its result is in (a report saved, an answer read), stop it: TaskStop(task_id="<its name>"). MT shows open subagents in the pane header and reminds you about ones idle 30+ minutes.
 - open_browser_tab shows docs, previews or dashboards in a terminal's HUD.
 - Windows Bash tool: never write `$env:X` or `%X%` (they get mangled); prefer Glob/Read/Edit over shell for file work.
 - The Owner uses this machine as you work: never slow it. One full test run at a time (subagents too), projects one by one (`dotnet test -m:1`), filtered tests while coding. Stop your own hung run. Machine slow: stop and ask.
