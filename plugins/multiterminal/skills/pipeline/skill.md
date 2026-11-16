@@ -227,6 +227,8 @@ save_task_report(
 
 Set `VERIFIER_VERDICT = <PASS|FAIL>` and `VERIFIER_REPORT = <full report text>`.
 
+Then close it: `TaskStop(task_id="Verifier")`. A named subagent stays open after it reports, and nothing else closes it (ticket b3590495). A re-run spawns a fresh one.
+
 #### 2.C `verifier === "codex"` — route via Codex
 
 Prepare the focus text: load the `verifier` section of `codex-role-prompts.md` (sibling file) and substitute the `[paste the verifier's build output and the claimed changes summary here]` placeholder with the actual build output + diff summary. Call it `VERIFIER_FOCUS`.
@@ -662,6 +664,10 @@ For the true skip case — gate was demoted to `claude` in Step 0.5 because Code
 ### 4. Collect Results and Build Unified Dashboard
 
 After all agents complete, parse each agent's `---VERDICT---` block and build a unified summary.
+
+#### 4.0: Close the Claude gates
+
+Every Claude gate was spawned with a `name`, so it stays open after it reports until you stop it. As soon as a gate's report is saved, stop it with `TaskStop(task_id="<the name you gave it>")`, e.g. `Code Reviewer`, `Security Auditor`, `Debugger`, `Cross-Model Adversary`. Do not keep them for the next run: a re-run spawns fresh gates. If you need a gate's truncated report, ask it with SendMessage first, then stop it. MT shows open subagents in the pane header and reminds a session about ones idle 30+ minutes (ticket b3590495).
 
 #### 4.1: Parse Verdicts
 
