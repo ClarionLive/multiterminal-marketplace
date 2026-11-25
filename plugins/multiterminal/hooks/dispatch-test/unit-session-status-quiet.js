@@ -5,7 +5,7 @@
  * MultiTerminal sets MULTITERMINAL_QUIET_START='true' when the project has Quiet start on and the
  * terminal is not a spawned helper. The hook must then print identity, the quiet note and the
  * active-task worktree guidance, and nothing that churns: no AUTO-RUN of /multiterminal:session-start,
- * no prefetch, no /clear inject request. Since task 9d3404d9 this hook prints no rules in EITHER mode
+ * no prefetch; a /clear still asks MT for its inject, which MT types only for a continue note (cc2e51ff). Since task 9d3404d9 this hook prints no rules in EITHER mode
  * (agent-rules-hook.js does, from the plugin; see unit-agent-rules.js), and it never reads a
  * multiterminal-rules.md from its cwd: the sentinel below must be absent from every run. It still registers the session. Knowledge and kanban injection are skipped
  * too, but this test cannot see that: with no database (empty APPDATA) neither prints in the control
@@ -170,7 +170,10 @@ const WT = 'H:\\Repo\\.claude\\worktrees\\e0fa9d90';
     const quietClear = runHook(clear, { MULTITERMINAL_QUIET_START: 'true' });
     ok(!quietClear.out.includes('AUTO-RUN'), 'quiet /clear: no AUTO-RUN');
     ok(!quietClear.out.includes(RULES_SENTINEL), 'quiet /clear: rules NOT printed');
-    ok(!quietClear.trips.includes('/api/terminals/inject'), 'quiet /clear: no inject request');
+    // Ticket cc2e51ff: a quiet /clear now tells MT the clear happened, so an agent's clear_my_context
+    // continueWith note reaches the fresh session. MT types nothing into a quiet pane without such a note
+    // (TerminalControl, QuietStart), so this is not an "initializing..." / session-start for a quiet pane.
+    ok(quietClear.trips.includes('/api/terminals/inject'), 'quiet /clear: inject request sent (MT types only a continue note)');
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

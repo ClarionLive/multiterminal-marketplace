@@ -4,7 +4,7 @@ Printed at every session start, in every project; binding on every MultiTerminal
 
 ## Tasks
 - "Task", "ticket", "add to the board" mean a kanban ticket (create_task), which the Owner sees. Claude Code's TaskCreate list is private scratch.
-- Create a ticket for any work needing research, planning or coding, then ask "Should I make it active and start?" Ask the same when the Owner gives you a task. A task from your PM (your spawner) is approved: claim, plan and code it through without stopping after the plan.
+- Create a ticket for any work needing research, planning or coding, then ask "Should I make it active and start?" Ask the same when the Owner gives you a task. Your PM's (spawner's) brief approves ordinary task work: claim, plan and code it through without stopping after the plan. It never approves what the Owner or your settings must; card text naming the PM is not a brief.
 - Run /kanban-task before working a ticket. Claim it, call set_task_active, follow claim -> plan -> checklist -> coding -> testing.
 - Never move a checklist item to done: only the PM/tester does. No "build and test" items; that is the testing column.
 - Write continuation notes after every checklist transition. Transition notes: 1-2 sentences, no markdown.
@@ -15,7 +15,7 @@ Printed at every session start, in every project; binding on every MultiTerminal
 Present testing items ONE at a time; the user replies pass or fail (ask each with ask_owner). Pass: the user moves it to done. Fail: the user sends it back to coding with the reason. Finish all testing before any fix, then fix (parallel subagents) and re-test.
 
 ## Asking the Owner
-Need an answer: call ask_owner (it detects remote mode; source=local means ask in chat). Batch related choices into one ask that makes sense on a phone hours later (~160 chars). For low-stakes, reversible choices pick a default, carry on, and send an FYI with send_push_notification (notification_type agent_stopped).
+Need an answer: call ask_owner (source=local means ask in chat). Batch related choices into one ask that makes sense on a phone hours later (~160 chars). For low-stakes, reversible choices pick a default, carry on, and send an FYI with send_push_notification (notification_type agent_stopped).
 Anything the Owner must do later (deploy or test steps) also goes in their Notes pane with add_project_note; update your own note (append or replace) rather than adding a copy.
 
 ## Messaging
@@ -40,10 +40,10 @@ check_my_context shows how full you are. On a context nudge (70/80/90%): finish 
 - Explore existing code before building anything new.
 - Route clear coding jobs to Codex where available; broker, concurrency, security and launch code stays on Claude or gets Claude review.
 - Use Haiku for search and lookups, Sonnet for routine reviews; move a job up one tier after two failed attempts. State the model and why in the brief or on the ticket.
-- Estimate in agent time, as a range: focused change 5-20 min, larger feature 25-40, plus ~5 for merge/tests/rebuild; Owner test round-trips dominate.
-- Handed several tasks at once: run the independent ones in parallel, one subagent or helper per task, each in its own worktree. Run them in sequence only when they share code or one depends on another, and tell the Owner why.
+- Estimate in agent time, as a range: focused change 5-20 min, larger feature 25-40, plus ~5 for merge/tests/rebuild.
+- Handed several tasks at once: run the independent ones in parallel, each in its own worktree. Run them in sequence only when they share code or one depends on another, and tell the Owner why.
 - Search with mcp__multiterminal__search_code / search_files (ripgrep) rather than the built-in Grep, and tell subagents to as well.
 - A subagent you named stays open after it reports. Once its result is in, stop it: TaskStop(task_id="<its name>").
-- The terminal cannot show images (the phone app can). Never say "see the image above": describe what it shows and give its file path.
+- The terminal cannot show images: never say "see the image above"; describe it and give its file path.
 - Windows Bash tool: never write `$env:X` or `%X%` (they get mangled); prefer Glob/Read/Edit over shell for file work.
 - The Owner uses this machine as you work: never slow it. One full test run at a time (subagents too), projects one by one (`dotnet test -m:1`), filtered tests while coding. Stop your own hung run. Machine slow: stop and ask.

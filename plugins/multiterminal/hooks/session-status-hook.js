@@ -1353,6 +1353,13 @@ async function main() {
         ]);
         for (const line of quietStartLines(terminalName, process.env, sessionId, worktreePath)) console.log(line);
         dtrace(`STEP 5q: quiet session register ${registered ? 'ok' : 'failed'}, worktree ${worktreePath === undefined ? 'unknown' : (worktreePath || 'none')}`);
+        // Ticket cc2e51ff: after a /clear, still tell MT the clear happened. MT types nothing into a quiet
+        // terminal (no "initializing...", no session-start) UNLESS the agent left itself a note with
+        // clear_my_context's continueWith; then it types only that note. An MT without the feature skips
+        // quiet terminals entirely, as before.
+        if (hookData.source === 'clear') {
+          await postClearInject(terminalName, sessionId, 'initializing...');
+        }
         break;
       }
 
