@@ -55,6 +55,12 @@ function ok(cond, msg) { assert.ok(cond, msg); passed++; }
   ok(lines.includes('## Spawned Agent: Bob (context cleared)'), 'lines: spawned-agent heading (the skill guard keys on it)');
   ok(lines.includes('MULTITERMINAL_NAME=Bob') && lines.includes('MULTITERMINAL_DOC_ID=doc-1') && lines.includes('CLAUDE_SESSION_ID=sid-1'), 'lines: identity');
   ok(lines.includes('SendMessage (to: "Alice")'), 'lines: check in with the PM by name');
+  // Ticket cc2e51ff: Owen skipped the check-in when it had no active task, and the PM read the clear's idle
+  // notice as a stop. The check-in comes before any other work, and the note MT appends after the clear
+  // (clear_my_context's continueWith, typed by MT) is named as the next step. Falsified: reverting the
+  // step-2/step-3 wording turns both red.
+  ok(lines.includes('2. Before any other work, check in with Alice'), 'lines: check-in comes before any other work (cc2e51ff)');
+  ok(lines.includes('Before clearing, you left yourself this to do next:'), 'lines: names the continue note MT appends (cc2e51ff)');
   ok(lines.includes('Do NOT run /multiterminal:session-start'), 'lines: told not to run the menu');
   ok(lines.includes('get_my_active_task(agentName="Bob")'), 'lines: told to pick up its active task');
   ok(!lines.includes('AUTO-RUN'), 'lines: no AUTO-RUN');

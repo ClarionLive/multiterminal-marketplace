@@ -20,6 +20,14 @@ Use `/kanban-task` when:
 
 ## Critical Rules
 
+### A helper working its PM's task: no approval stops
+
+If `MULTITERMINAL_SPAWNER` is set (you are a helper spawned by a PM) and the task came from that PM, the PM's brief IS the approval. In this skill that means:
+- Never ask with AskUserQuestion or ask_owner where a step below says to (2A, 2B, 2C, 5.1, 5.2, 4.2): take the obvious answer (continue the active task; claim the task your PM named; save your plan) and carry on.
+- Step 5.2's "present ... for approval" and Step 5.3's "Ready to start coding!": save the plan and checklist, then start the first item IN THE SAME TURN. Never end a turn after planning. (Ticket cc2e51ff: a helper that stopped after its plan sat idle for two hours; nobody was watching for a go-ahead.)
+- Report progress to your PM with SendMessage (its name is in `MULTITERMINAL_SPAWNER`), not to the user.
+- Real blockers (a requirement you cannot resolve, a destructive step) still go to your PM by SendMessage; carry on with anything they do not block.
+
 ### ALWAYS
 - Write continuation notes after every checklist item transition
 - Include notes when moving items from coding → testing (what was done, what to test)
@@ -391,7 +399,7 @@ Guidelines for good checklist items:
 - Items should be ordered by dependency (do foundational work first)
 - Each item description should be clear enough that another agent could pick it up
 
-Present BOTH the plan text and the proposed checklist to the user for approval before saving.
+Present BOTH the plan text and the proposed checklist to the user for approval before saving. (A helper working its PM's task does not: it saves them and starts coding in the same turn; see "A helper working its PM's task" under Critical Rules.)
 
 ### Step 5.3: Save the Plan
 
@@ -411,7 +419,7 @@ For each checklist item, ensure it has the correct format:
 
 Write continuation notes summarizing the plan.
 
-Tell the user: "Plan saved with [N] checklist items. Ready to start coding! Use `/kanban-task` to begin the first item. If you have multiple items and want auto-pacing rather than per-turn prompting, see Step 3's `/goal` subsection before starting."
+(A helper working its PM's task skips this message and starts the first item now.) Tell the user: "Plan saved with [N] checklist items. Ready to start coding! Use `/kanban-task` to begin the first item. If you have multiple items and want auto-pacing rather than per-turn prompting, see Step 3's `/goal` subsection before starting."
 
 ---
 

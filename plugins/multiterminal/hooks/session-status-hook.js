@@ -1078,8 +1078,8 @@ function helperClearLines(terminalName, spawner, env, sessionId, jobPending) {
     `You are a helper working for your PM, ${pm}, and you just cleared your context. Do NOT run /multiterminal:session-start, do not show a menu and do not wait for the user. Instead, now:`,
     ...job,
     `1. Call get_my_active_task(agentName="${terminalName}"). If you have an active task, read its continuation notes and checklist and enter its worktree (get_active_worktree).`,
-    `2. Check in with ${pm} with SendMessage (to: "${pm}"): say your context was cleared, and what you are resuming, or that you have no active task and ask what to do next.`,
-    `3. If you have an active task, carry on with it without waiting for a reply. If you do not, wait for ${pm}'s reply.`,
+    `2. Before any other work, check in with ${pm} with SendMessage (to: "${pm}"): say your context was cleared and what you do next (${pm} saw you go idle and may think you stopped).`,
+    `3. If MultiTerminal's first prompt ends with "Before clearing, you left yourself this to do next: ...", do that (it is approved; code it through). Otherwise carry on with your active task without waiting for a reply. With neither, wait for ${pm}'s reply.`,
   ];
 }
 
