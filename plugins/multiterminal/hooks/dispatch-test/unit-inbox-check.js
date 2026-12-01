@@ -14,13 +14,23 @@
 const assert = require('assert');
 const { run, formatMessage } = require('../inbox-check-hook.js');
 
-function stubFs(content) {
-  let present = content !== null;
+// In-memory files keyed by path, with the calls run() makes (ticket 587152ca added
+// renameSync for the claim, and readdirSync for stranded claims).
+function memFs(files = {}) {
+  const m = new Map(Object.entries(files));
   return {
-    existsSync: () => present,
-    readFileSync: () => content,
-    unlinkSync: () => { present = false; },
+    files: m,
+    existsSync: (p) => m.has(p),
+    readFileSync: (p) => { if (!m.has(p)) throw new Error('ENOENT ' + p); return m.get(p); },
+    unlinkSync: (p) => { if (!m.delete(p)) throw new Error('ENOENT ' + p); },
+    renameSync: (a, b) => { if (!m.has(a)) throw new Error('ENOENT ' + a); m.set(b, m.get(a)); m.delete(a); },
+    readdirSync: (dir) => [...m.keys()].filter((k) => k.startsWith(dir + '\\') || k.startsWith(dir + '/'))
+      .map((k) => k.slice(dir.length + 1)),
   };
+}
+
+function stubFs(content) {
+  return memFs(content === null ? {} : { mem: content });
 }
 
 const inbox = JSON.stringify([
@@ -256,5 +266,86 @@ function chk(cond, msg) { assert.ok(cond, msg); d2++; }
   }
 }
 
+// ── Ticket 587152ca: subagents never consume the inbox; the claim cannot lose a message ──
+let c587 = 0;
+function chk587(cond, msg) { assert.ok(cond, msg); c587++; }
+const path = require('path');
+const { claimPathFor, STRANDED_CLAIM_MS } = require('../inbox-check-hook.js');
+const DIR = path.join('X:', 'inbox');
+const INBOX = path.join(DIR, 'Vela-2.json');
+
+// E1: a subagent's or teammate's tool call (agent_id set) leaves the main agent's inbox
+// alone. Observed 2026-11-30: an in-process teammate's PostToolUse:Read read Vela-2's
+// inbox and put CCA1's message in the teammate's context. Falsified: dropping the
+// isSubagentCall check consumes the file here.
+for (const hookType of ['PostToolUse', 'Stop', 'SubagentStop', 'UserPromptSubmit']) {
+  const f = memFs({ [INBOX]: inbox });
+  const r = run({ agent_id: 'aclarion-hostmode-7f0d4e9c', agent_type: 'clarion-hostmode' }, { hookType, name: 'Vela-2', inboxPath: INBOX, fs: f });
+  chk587(r.stdout === undefined, `E1 ${hookType} from a subagent must not surface the main agent's mail`);
+  chk587(f.files.get(INBOX) === inbox && f.files.size === 1, `E1 ${hookType} from a subagent must leave the inbox file untouched`);
+}
+// NEGATIVE FIXTURE: the main session (no agent_id, or an empty one) is still served.
+for (const hd of [{}, { agent_id: '' }, { agent_id: '   ' }, null]) {
+  const f = memFs({ [INBOX]: inbox });
+  const r = run(hd, { hookType: 'PostToolUse', name: 'Vela-2', inboxPath: INBOX, fs: f });
+  chk587(r.stdout && r.stdout.includes('[Bob]: build is green'), `E1 main session ${JSON.stringify(hd)} must still be served`);
+  chk587(f.files.size === 0, 'E1 main session consumes the file and leaves no claim behind');
+}
+
+// E2: MT replaces <name>.json between the hook's claim and its read. Before the fix the
+// hook read the old file and then DELETED the replacement, losing the new message. Now
+// the replacement survives for the next run. Falsified: reverting to read-then-unlink of
+// INBOX deletes the replacement and the second run surfaces nothing.
+{
+  const f = memFs({ [INBOX]: JSON.stringify([{ sender: 'CCA1', content: 'first' }]) });
+  const realRead = f.readFileSync;
+  let replaced = false;
+  f.readFileSync = (p) => {
+    const text = realRead(p);
+    if (!replaced) { // MT's write lands right after the hook's first read
+      replaced = true;
+      f.files.set(INBOX, JSON.stringify([{ sender: 'CCA1', content: 'class compiled clean (62 objects)' }]));
+    }
+    return text;
+  };
+  const r1 = run({}, { hookType: 'PostToolUse', name: 'Vela-2', inboxPath: INBOX, fs: f, now: () => 1700000000000, pid: 7 });
+  chk587(r1.stdout.includes('[CCA1]: first'), 'E2 first run surfaces the message it claimed');
+  chk587(f.files.has(INBOX), 'E2 the message MT wrote during the read is still there');
+  const r2 = run({}, { hookType: 'PostToolUse', name: 'Vela-2', inboxPath: INBOX, fs: f, now: () => 1700000001000, pid: 8 });
+  chk587(r2.stdout && r2.stdout.includes('62 objects'), 'E2 the next run surfaces it');
+}
+
+// E3: a claim a crashed run left behind is surfaced (oldest first, before new mail), but
+// a fresh claim belonging to a run still in progress is not taken.
+{
+  const now = 1700000100000;
+  const old = claimPathFor(INBOX, now - STRANDED_CLAIM_MS - 1, 11);
+  const fresh = claimPathFor(INBOX, now - 1000, 12);
+  const f = memFs({
+    [old]: JSON.stringify([{ sender: 'CCA1', content: 'stranded' }]),
+    [fresh]: JSON.stringify([{ sender: 'CCA1', content: 'in flight' }]),
+    [INBOX]: JSON.stringify([{ sender: 'CCA1', content: 'new' }]),
+    [path.join(DIR, 'Other.json.' + String(now - STRANDED_CLAIM_MS - 5).padStart(13, '0') + '-3.claim')]: '[]',
+  });
+  const r = run({}, { hookType: 'PostToolUse', name: 'Vela-2', inboxPath: INBOX, fs: f, now: () => now, pid: 13 });
+  const out = r.stdout || '';
+  chk587(out.includes('stranded') && out.includes('new'), 'E3 stranded claim and new mail both surface');
+  chk587(out.indexOf('stranded') < out.indexOf('new'), 'E3 the stranded claim comes first');
+  chk587(!out.includes('in flight') && f.files.has(fresh), 'E3 a live run\'s claim is not taken');
+  chk587(!f.files.has(old), 'E3 the stranded claim is consumed');
+  chk587([...f.files.keys()].some((k) => k.includes('Other.json')), 'E3 another agent\'s claim is never touched');
+}
+
+// E4: an unreadable claimed file is reported, and does not hide the good one.
+{
+  const now = 1700000200000;
+  const old = claimPathFor(INBOX, now - STRANDED_CLAIM_MS - 1, 21);
+  const f = memFs({ [old]: '{not json', [INBOX]: JSON.stringify([{ sender: 'Grace', content: 'still here' }]) });
+  const r = run({}, { hookType: 'PostToolUse', name: 'Vela-2', inboxPath: INBOX, fs: f, now: () => now, pid: 22 });
+  chk587(r.stdout.includes('[Grace]: still here'), 'E4 the readable file still surfaces');
+  chk587(r.stdout.includes('could not be read'), 'E4 the unreadable one is reported, not silently dropped');
+}
+
 console.log(`inbox-check run() unit: PASS (6 assertions)`);
+console.log(`inbox-check 587152ca subagent + claim: PASS (${c587} assertions)`);
 console.log(`inbox-check defect-2 no-silent-drop: PASS (${d2} assertions)`);

@@ -13,7 +13,10 @@
  *
  * Behavior:
  *   - No inbox file → exit 0 silently (fast path, < 30ms)
- *   - Inbox exists → read, delete, format messages for Claude
+ *   - A subagent's or teammate's hook call (agent_id set) → exit 0, the file is
+ *     left for the main session (ticket 587152ca)
+ *   - Inbox exists → claim it by rename, read, delete, format messages for Claude
+ *     (see "Claiming the inbox file" below)
  *   - Every entry produces exactly one line — a message is NEVER dropped for
  *     being empty or oddly shaped (ticket 6b093a22 defect 2)
  *   - Stop hooks → JSON with decision:"block" to keep Claude processing
@@ -173,6 +176,88 @@ function formatMessage(msg) {
   return `[${sender}]: (unrecognised inbox entry — no content field: ${describeShape(msg)})`;
 }
 
+// ── Claiming the inbox file (ticket 587152ca) ─────────────────────────
+//
+// MultiTerminal writes `<name>.json` by reading what is there, appending, and
+// replacing the file. This hook used to read the file and THEN delete it, so a
+// message MT wrote between the two was deleted unread. Now the hook first RENAMES
+// the file to a claim file only it uses. A rename is atomic: MT either replaced
+// the file before it (and its message is in the claim) or writes a fresh
+// `<name>.json` after it (read by the next run). MT may then also re-write
+// messages it read before the claim, so a message can arrive twice; it can no
+// longer be lost.
+//
+// A claim file a crashed run left behind is picked up by the next run once it is
+// older than STRANDED_CLAIM_MS, oldest first, so a live run's claim is never taken.
+const CLAIM_SUFFIX = '.claim';
+const STRANDED_CLAIM_MS = 60 * 1000;
+
+function isSubagentCall(hookData) {
+  return !!(hookData && typeof hookData.agent_id === 'string' && hookData.agent_id.trim() !== '');
+}
+
+/** Claim-file name: `<name>.json.<13-digit ms>-<pid>.claim`, so names sort by age. */
+function claimPathFor(inboxPath, nowMs, pid) {
+  return `${inboxPath}.${String(nowMs).padStart(13, '0')}-${pid}${CLAIM_SUFFIX}`;
+}
+
+/** Claim files older than STRANDED_CLAIM_MS, oldest first. Never throws. */
+function strandedClaims(_fs, inboxPath, nowMs) {
+  if (typeof _fs.readdirSync !== 'function') return [];
+  const dir = path.dirname(inboxPath);
+  const prefix = path.basename(inboxPath) + '.';
+  let names;
+  try {
+    names = _fs.readdirSync(dir);
+  } catch (e) {
+    return [];
+  }
+  const out = [];
+  for (const n of names) {
+    if (!n.startsWith(prefix) || !n.endsWith(CLAIM_SUFFIX)) continue;
+    const m = /^(\d{13})-\d+$/.exec(n.slice(prefix.length, -CLAIM_SUFFIX.length));
+    if (!m) continue;
+    if (nowMs - Number(m[1]) < STRANDED_CLAIM_MS) continue;
+    out.push(n);
+  }
+  return out.sort().map((n) => path.join(dir, n));
+}
+
+/** Read and delete one claim file. Returns its text, or null if it could not be read. */
+function consumeClaim(_fs, claimPath) {
+  let raw;
+  try {
+    raw = _fs.readFileSync(claimPath, 'utf8');
+  } catch (e) {
+    return null; // another run took a stranded claim first
+  }
+  try { _fs.unlinkSync(claimPath); } catch (e) { /* read already; a leftover is retried, a duplicate at worst */ }
+  return raw;
+}
+
+/** The texts of every inbox file this run claimed, oldest first. Never throws. */
+function claimInbox(_fs, inboxPath, now, pid) {
+  const nowMs = now();
+  const raws = [];
+  for (const stranded of strandedClaims(_fs, inboxPath, nowMs)) {
+    const raw = consumeClaim(_fs, stranded);
+    if (raw !== null) raws.push(raw);
+  }
+
+  // Fast path: no inbox file means no new messages.
+  if (!_fs.existsSync(inboxPath)) return raws;
+
+  const claim = claimPathFor(inboxPath, nowMs, pid);
+  try {
+    _fs.renameSync(inboxPath, claim);
+  } catch (e) {
+    return raws; // another run claimed it, or MT is replacing it: the next run reads it
+  }
+  const raw = consumeClaim(_fs, claim);
+  if (raw !== null) raws.push(raw);
+  return raws;
+}
+
 // ── Core (dispatcher-callable) ───────────────────────────────────────
 // inbox-check ignores stdin — it reads the file-based inbox using the hook
 // event name (was argv[2]) + MULTITERMINAL_NAME. Deps are injectable (fs / name
@@ -202,33 +287,39 @@ function run(hookData, opts = {}) {
     return { exitCode: 0 };
   }
 
+  // A subagent's or teammate's tool call (ticket 587152ca). Its hooks run with the
+  // main session's environment, so MULTITERMINAL_NAME is the main agent's name, and
+  // this hook used to read and delete the MAIN agent's inbox and put the messages in
+  // the SUBAGENT's context, where the agent they were sent to never saw them
+  // (observed 2026-11-30: an in-process teammate swallowed four messages to its PM).
+  // Claude Code marks those calls with agent_id; the main session's carry none.
+  if (isSubagentCall(hookData)) {
+    return { exitCode: 0 };
+  }
+
   const inboxPath = opts.inboxPath
     || path.join(process.env.APPDATA || '', 'multiterminal', 'inbox', name + '.json');
 
-  // Fast path: no inbox file means no messages
-  if (!_fs.existsSync(inboxPath)) {
+  const raws = claimInbox(_fs, inboxPath, opts.now || Date.now, opts.pid || process.pid);
+  if (raws.length === 0) {
     return { exitCode: 0 };
   }
 
-  // Read and delete inbox file (atomic: read then unlink)
-  let raw;
-  try {
-    raw = _fs.readFileSync(inboxPath, 'utf8');
-    _fs.unlinkSync(inboxPath);
-  } catch (e) {
-    // File may have been consumed by another process
-    return { exitCode: 0 };
+  // Parse every claimed file, oldest first. One unreadable file is reported as a
+  // line, never allowed to hide the others.
+  let messages = [];
+  for (const raw of raws) {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (e) {
+      messages.push({ sender: 'MultiTerminal', content: '(an inbox file could not be read; call get_messages to see what was sent to you)' });
+      continue;
+    }
+    if (Array.isArray(parsed)) messages = messages.concat(parsed);
   }
 
-  // Parse messages
-  let messages;
-  try {
-    messages = JSON.parse(raw);
-  } catch (e) {
-    return { exitCode: 0 };
-  }
-
-  if (!Array.isArray(messages) || messages.length === 0) {
+  if (messages.length === 0) {
     return { exitCode: 0 };
   }
 
@@ -265,7 +356,7 @@ function run(hookData, opts = {}) {
   return { exitCode: 0, stdout: formatted };
 }
 
-module.exports = { run, formatMessage };
+module.exports = { run, formatMessage, claimPathFor, STRANDED_CLAIM_MS };
 
 // ── CLI shim (standalone invocation — preserves exact prior behavior) ─
 if (require.main === module) {
