@@ -239,8 +239,17 @@ function consumeClaim(_fs, claimPath) {
 function claimInbox(_fs, inboxPath, now, pid) {
   const nowMs = now();
   const raws = [];
+  let n = 0;
   for (const stranded of strandedClaims(_fs, inboxPath, nowMs)) {
-    const raw = consumeClaim(_fs, stranded);
+    // Re-claim it under this run's own fresh name first, so two runs that both found it
+    // cannot both read it (review): the second rename fails and that run moves on.
+    const mine = claimPathFor(inboxPath, nowMs, `${pid}${++n}`);
+    try {
+      _fs.renameSync(stranded, mine);
+    } catch (e) {
+      continue;
+    }
+    const raw = consumeClaim(_fs, mine);
     if (raw !== null) raws.push(raw);
   }
 
@@ -318,6 +327,17 @@ function run(hookData, opts = {}) {
     }
     if (Array.isArray(parsed)) messages = messages.concat(parsed);
   }
+
+  // MT can re-write a message it read just before this run's claim, so one batch can
+  // hold it twice: keep the first of each id (entries without an id are all kept).
+  const seenIds = new Set();
+  messages = messages.filter((m) => {
+    const id = m && typeof m === 'object' && (typeof m.id === 'string' || typeof m.Id === 'string') ? (m.id || m.Id) : null;
+    if (!id) return true;
+    if (seenIds.has(id)) return false;
+    seenIds.add(id);
+    return true;
+  });
 
   if (messages.length === 0) {
     return { exitCode: 0 };

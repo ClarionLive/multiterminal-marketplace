@@ -346,6 +346,35 @@ for (const hd of [{}, { agent_id: '' }, { agent_id: '   ' }, null]) {
   chk587(r.stdout.includes('could not be read'), 'E4 the unreadable one is reported, not silently dropped');
 }
 
+// E5 (review): one batch holding the same message twice (MT re-wrote it after the claim)
+// shows it once. MT writes PascalCase "Id". Entries without an id are all kept.
+// Falsified: removing the seenIds filter shows "dup" twice.
+{
+  const now = 1700000300000;
+  const old = claimPathFor(INBOX, now - STRANDED_CLAIM_MS - 1, 31);
+  const f = memFs({
+    [old]: JSON.stringify([{ Id: '9511', Sender: 'CCA1', Content: 'dup' }]),
+    [INBOX]: JSON.stringify([{ Id: '9511', Sender: 'CCA1', Content: 'dup' }, { Sender: 'X', Content: 'no id' }, { Sender: 'X', Content: 'no id' }]),
+  });
+  const out = run({}, { hookType: 'PostToolUse', name: 'Vela-2', inboxPath: INBOX, fs: f, now: () => now, pid: 32 }).stdout;
+  chk587(out.split('[CCA1]: dup').length === 2, 'E5 a repeated id is shown once');
+  chk587(out.split('[X]: no id').length === 3, 'E5 entries without an id are never merged');
+}
+
+// E6 (review): a stranded claim another run already re-claimed (our rename fails) is
+// skipped, not read a second time. Falsified: reading the stranded path directly
+// instead of re-claiming it surfaces "taken" here.
+{
+  const now = 1700000400000;
+  const old = claimPathFor(INBOX, now - STRANDED_CLAIM_MS - 1, 41);
+  const f = memFs({ [old]: JSON.stringify([{ sender: 'CCA1', content: 'taken' }]) });
+  const realRename = f.renameSync;
+  f.renameSync = (a, b) => { if (a === old) throw new Error('EBUSY'); return realRename(a, b); };
+  const r = run({}, { hookType: 'PostToolUse', name: 'Vela-2', inboxPath: INBOX, fs: f, now: () => now, pid: 42 });
+  chk587(r.stdout === undefined, 'E6 a claim another run took is not read again');
+  chk587(f.files.has(old), 'E6 it is left for the run that took it');
+}
+
 console.log(`inbox-check run() unit: PASS (6 assertions)`);
 console.log(`inbox-check 587152ca subagent + claim: PASS (${c587} assertions)`);
 console.log(`inbox-check defect-2 no-silent-drop: PASS (${d2} assertions)`);
