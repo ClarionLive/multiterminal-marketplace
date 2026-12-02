@@ -4,9 +4,12 @@ How to run a team of **MultiTerminal helpers**: real terminals in their own dock
 
 ## Subagent or helper?
 
-A subagent is a **worker**; a helper is a **peer**. Default to subagents: they are cheaper and faster, and they return a structured result directly.
+A subagent is a **worker**; a helper is a **peer**. Which one a PM uses is decided by size (SKILL.md 5.3, "Choose by size"):
 
-Spawn a helper only when at least one of these holds:
+- **MEDIUM or LARGE coding work goes to helpers**, one per ticket or independent slice. The Owner can watch and steer each one, and each has its own place on the board and its own worktree.
+- **Subagents are for the rest**: a SMALL job you hand off, research and lookups, and the pipeline's review gates. They are cheaper and faster, and return a structured result directly.
+
+Outside coding work, a helper is also the right choice when:
 
 1. The work **outlives your turn**.
 2. The Owner needs to **watch or steer** it in its own pane.
@@ -14,7 +17,7 @@ Spawn a helper only when at least one of these holds:
 4. It needs its **own environment**: a different worktree, working directory or process state. A subagent inherits yours.
 5. You need something that can **disagree** with you.
 
-A helper used as a mere worker is strictly worse than a subagent. It takes a full session to boot and then does what a subagent could have done in one call.
+Don't spawn a helper for a lookup or a few read-only commands: it takes a full session to boot and does what a subagent could do in one call.
 
 ## Spawn
 

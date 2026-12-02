@@ -50,7 +50,7 @@ const QUIET_FOOTER = [
 
 // A project's PM, on every source, compaction included (Owner, 2026-12-02). The role line itself is
 // printed only by session-status-hook, which does not run after compaction, so a long-running PM lost
-// its role at its first compaction; the "PARALLEL SUBAGENTS" note in hooks.json and the old "default
+// its role at its first compaction; the "SUBAGENTS" note in hooks.json and the old "default
 // to subagents" skill text then left it doing coding work itself or in subagents. This hook runs on
 // compact too, so the role and the helper rule come back with the rules. Same predicate as the
 // identity block (projectManagerRoleLines), so the two can never disagree about who is a PM.
@@ -62,12 +62,12 @@ function pmLines(env) {
     PM_HEADING,
     ...role,
     '- Coding work of MEDIUM size or more goes to MultiTerminal helpers (spawn_helper; project-management skill, 5.3b), one helper per ticket or independent slice. Do a SMALL fix yourself.',
-    '- Task-tool subagents are for lookups, searches, research and the pipeline\'s review gates. The "PARALLEL SUBAGENTS" note does not override this.',
+    '- Task-tool subagents are for lookups, searches, research and the pipeline\'s review gates. The "SUBAGENTS" note does not override this.',
     '- Unsure what to do next after a compaction or resume: run /multiterminal:project-management.',
   ];
 }
 
-const LOAD_FAILURE_MARK ='MultiTerminal agent rules could not be loaded';
+const LOAD_FAILURE_MARK = 'MultiTerminal agent rules could not be loaded';
 
 function loadFailure(reason) {
   const line = `⚠️ ${LOAD_FAILURE_MARK} (${reason}): the plugin install may be damaged. Tell the Owner.`;
