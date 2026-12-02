@@ -12,7 +12,7 @@ Printed at every session start, in every project; binding on every MultiTerminal
 - When you begin task work, check the board for your active task: the board is the source of truth. "What did you do last session" means sessions under YOUR name.
 
 ## Testing
-Present testing items ONE at a time; the user replies pass or fail (ask each with ask_owner). Pass: the user moves it to done. Fail: the user sends it back to coding with the reason. Finish all testing before any fix, then fix (parallel subagents) and re-test.
+Present testing items ONE at a time; the user replies pass or fail (ask each with ask_owner). Pass: the user moves it to done. Fail: the user sends it back to coding with the reason. Finish all testing before any fix, then fix (sized by the PM rule) and re-test.
 
 ## Asking the Owner
 Need an answer: call ask_owner (source=local means ask in chat). Batch related choices into one ask that makes sense on a phone hours later (~160 chars). For low-stakes, reversible choices pick a default, carry on, and send an FYI with send_push_notification (notification_type agent_stopped).
