@@ -1286,6 +1286,17 @@ async function main() {
       // hung MT costs one probe deadline (1.5s), not two in a row. Printed before any banner.
       const mcpWarningPending = multiterminalMcpWarning(process.env);
 
+      // Ticket 0ff1b520 item 3: hand this session's native messaging ingress to the broker, so
+      // MT can deliver straight into the live session.
+      // FIRST, before the database writes below (ticket 6f0eb09f). Those write SQLite directly and
+      // under contention took 5.7 s and 5.5 s (Vela-2, 2026-11-30), so the hook hit its 10 s limit
+      // and was killed before this post: the pane got no native route for the whole session.
+      // Failure is non-fatal by design: a terminal whose credentials never arrive keeps the inbox
+      // path, and the MCP server re-posts them when MT reports none.
+      const sessionId = hookData.session_id;
+      await postSessionStartCredentials(terminalName, sessionId, process.env);
+      dtrace('STEP 1b: credentials step done');
+
       // Mark profile online. Not for the shared placeholder: the broker deliberately never creates
       // an "Unassigned" profile, and since SessionEnd no longer releases that name, nothing would
       // ever mark it offline again (pipeline run 1, debugger).
@@ -1295,15 +1306,9 @@ async function main() {
       dtrace('STEP 2: updateProfileStatus done');
 
       // Map this session to the terminal agent name
-      const sessionId = hookData.session_id;
       updateSessionAgentMap(sessionId, terminalName, true);
       dtrace('STEP 3: updateSessionAgentMap done');
 
-      // Ticket 0ff1b520 item 3: hand this session's native messaging ingress to the broker, so
-      // MT can deliver straight into the live session.
-      // Failure is non-fatal by design: a terminal whose credentials never arrive simply keeps
-      // the existing paths.
-      await postSessionStartCredentials(terminalName, sessionId, process.env);
       const mcpWarning = await mcpWarningPending; // '' when all is well; never rejects
       if (mcpWarning) console.log(`${mcpWarning}\n`);
 
