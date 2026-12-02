@@ -126,7 +126,9 @@ for (const source of ['startup', 'resume', 'clear', 'compact']) {
   ok(out.includes(RULES), `PM ${source}: the rules`);
   ok(out.includes(PM_HEADING) && out.includes('MULTITERMINAL_ROLE=project-manager') && out.includes('MULTITERMINAL_PROJECT_ID=10e3b419'),
     `PM ${source}: role line and project id`);
-  ok(out.includes('spawn_helper') && out.includes('MEDIUM'), `PM ${source}: MEDIUM work goes to helpers`);
+  ok(out.includes('Coding work of MEDIUM size or more goes to MultiTerminal helpers (spawn_helper'), `PM ${source}: MEDIUM work goes to helpers`);
+  ok(out.includes('Do a SMALL fix yourself or with one subagent.'), `PM ${source}: SMALL work stays with the PM`);
+  ok(out.includes('Task-tool subagents are for lookups, searches, research and the pipeline\'s review gates.'), `PM ${source}: what subagents are for`);
   ok(out.indexOf(PM_HEADING) > out.lastIndexOf(rulesLines[rulesLines.length - 1]), `PM ${source}: PM section after the rules`);
 }
 ok(run(start('startup'), { env: { ...PM, MULTITERMINAL_QUIET_START: 'true' } }).stdout.trimEnd().endsWith(QUIET_LAST_LINE),
@@ -141,6 +143,8 @@ for (const [label, env] of [
   ok(!run(start('compact'), { env }).stdout.includes(PM_HEADING), `${label}: no PM section`);
 }
 ok(!normal.includes(PM_HEADING), 'plain pane: no PM section');
+ok(run(start('compact'), { env: { MULTITERMINAL_PROJECT_PM: 'true', MULTITERMINAL_PROJECT_ID: '10e3b419' } }).stdout === '',
+  'PM variables but no MULTITERMINAL_NAME (not an MT terminal): nothing');
 
 ok(run(start('startup'), { env: EMBEDDED }).stdout === '', 'ClarionAssistant tab: nothing');
 ok(run(start('startup'), { env: { ...PM, CLARION_ASSISTANT_EMBEDDED: '1' } }).stdout === '', 'ClarionAssistant tab with PM vars: nothing');

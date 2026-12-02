@@ -317,7 +317,7 @@ There are two kinds of team, and they are not interchangeable:
 
 **Choose by size (Owner rule, 2026-12-02).** MEDIUM and LARGE coding work goes to **5.3b** helpers, one per ticket or independent slice, so the Owner can watch and steer it and each helper has its own place on the board. Use **5.3a** subagents for a SMALL job you hand off, for research and lookups, and for the pipeline's review gates (Step 8 stays subagents). Use 5.3a for coding work too only when the Owner asks for it.
 
-This rule outlives a compaction: the agent rules print it again for a PM after every compaction, with the role line. If you find you have been coding MEDIUM work yourself or in subagents, stop at the next clean point and hand the rest to a helper.
+This rule outlives a compaction: the PM section of the agent rules repeats it. If you find you have been coding MEDIUM work yourself or in subagents, stop at the next clean point and hand the rest to a helper.
 
 **If `TeamCreate` is not available in this session** (Claude Code's agent teams feature is not enabled), 5.3a still works without it: spawn the subagents with the Task/Agent tool and no `team_name`, and collect their results directly. Don't switch to helpers just because `TeamCreate` is missing.
 

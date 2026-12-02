@@ -9,7 +9,7 @@ A subagent is a **worker**; a helper is a **peer**. Which one a PM uses is decid
 - **MEDIUM or LARGE coding work goes to helpers**, one per ticket or independent slice. The Owner can watch and steer each one, and each has its own place on the board and its own worktree.
 - **Subagents are for the rest**: a SMALL job you hand off, research and lookups, and the pipeline's review gates. They are cheaper and faster, and return a structured result directly.
 
-Outside coding work, a helper is also the right choice when:
+SMALL coding work stays with you or one subagent unless the Owner asks for a helper. Outside coding work, a helper is also the right choice when:
 
 1. The work **outlives your turn**.
 2. The Owner needs to **watch or steer** it in its own pane.
