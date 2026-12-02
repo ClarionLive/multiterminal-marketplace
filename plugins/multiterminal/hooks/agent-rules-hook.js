@@ -61,7 +61,7 @@ function pmLines(env) {
   return [
     PM_HEADING,
     ...role,
-    '- Coding work of MEDIUM size or more goes to MultiTerminal helpers (spawn_helper; project-management skill, 5.3b), one helper per ticket or independent slice. Do a SMALL fix yourself or with one subagent.',
+    '- Coding work of MEDIUM size or more goes to MultiTerminal helpers (spawn_helper; project-management skill, 5.3b), one helper per ticket or independent slice, within the project\'s helper limit. Do a SMALL fix yourself or with one subagent.',
     '- Task-tool subagents are for lookups, searches, research and the pipeline\'s review gates. The "SUBAGENTS" note does not override this.',
     '- Unsure what to do next after a compaction or resume: run /multiterminal:project-management.',
   ];

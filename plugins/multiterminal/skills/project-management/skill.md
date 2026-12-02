@@ -319,6 +319,8 @@ There are two kinds of team, and they are not interchangeable:
 
 This rule outlives a compaction: the PM section of the agent rules repeats it. If you find you have been coding MEDIUM work yourself or in subagents, stop at the next clean point and hand the rest to a helper.
 
+**The project has a helper limit.** "Max helpers at once" (default 4) is set in MT Settings, the New Project window and the project's settings. Plan the team within it: count the helpers already running, and if the work needs more slices than the limit allows, queue the rest. When `spawn_helper` refuses at the limit (it says how many are running), don't retry in a loop: hand the queued work to the next helper that finishes, or close a finished one with `close_helper` and spawn then. Never fall back to subagents for MEDIUM or larger work without telling the Owner.
+
 **If `TeamCreate` is not available in this session** (Claude Code's agent teams feature is not enabled), 5.3a still works without it: spawn the subagents with the Task/Agent tool and no `team_name`, and collect their results directly. Don't switch to helpers just because `TeamCreate` is missing.
 
 ### 5.3a: Assign & Spawn a Subagent Team
@@ -346,7 +348,7 @@ Task(subagent_type="general-purpose", team_name="task-[id]", name="Agent [Name]"
 **Read `references/helper-teams.md` first.** It has the spawn call, the job template, what to do on `spawn_failed`, and how to shut the team down.
 
 1. `assign_checklist_item` for each item, and `add_helper(taskId, helper, addedBy)` for each helper.
-2. `spawn_helper(agentName, spawnerName=<your name>, projectId, initialPrompt=<filled job template>)` for each helper. Spawning them together is fine. **Record the `terminalName` from each result**, because a reused name comes back suffixed.
+2. `spawn_helper(agentName, spawnerName=<your name>, projectId, initialPrompt=<filled job template>)` for each helper. Spawning them together is fine, up to the project's helper limit (5.3). **Record the `terminalName` from each result**, because a reused name comes back suffixed. If a spawn is refused at the limit, queue that work for the next helper that finishes (or close a finished one with `close_helper`); never retry in a loop.
 3. The job must be **self-contained**: the helper has none of your context.
 
 ### 5.4: Record State

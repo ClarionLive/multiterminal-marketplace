@@ -34,6 +34,7 @@ spawn_helper(
 - **Success means the pane exists, not that the helper is running.** It boots in roughly 10–30s. It does not run `/session-start`, so don't wait for a menu.
 - **The helper fetches its own job.** Its SessionStart hook tells it to call `get_my_spawn_job` first, and MultiTerminal logs `Initial prompt for <name> was collected by the helper Ns after the spawn` as the receipt. Nothing is typed into the pane, and line breaks are kept (max 16,000 chars).
 - **Spawning several at once is fine.** 15/15 jobs were collected across five bursts of 3 simultaneous spawns (task 8b270b37). Expect one helper per burst to take about 30s, and the rest 12–17s.
+- **The project has a helper limit** ("Max helpers at once"). What to do when `spawn_helper` refuses at it is in SKILL.md 5.3: queue the work, never retry in a loop.
 
 To put a helper on the board, `add_helper(taskId, helper, addedBy)` and `assign_checklist_item` for its items.
 
@@ -53,7 +54,8 @@ Files to read first: [from the CLAUDE.md task-file guide].
 Standing rules:
 - Drive your items coding → testing with a structured completion report on each. Never mark items done.
 - Commit your work on the task branch before moving an item to testing.
-- Message [your name] only for: (a) a real blocker, (b) the plan needs revision, (c) all your items are in testing, (d) scope that needs a new ticket.
+- Full test runs: one at a time across the team. Before a full run, ask [your name] for a turn and wait for the go; use filtered tests while coding.
+- Message [your name] only for: (a) a real blocker, (b) the plan needs revision, (c) all your items are in testing, (d) scope that needs a new ticket, (e) your turn for a full test run.
 - When all your items are in testing, send [your name] ONE message with priority "high": the item indices and the commit hash(es).
 - If get_my_spawn_job ever says "already collected" and you have no memory of the job, do NOT guess. Message [your name] and ask.
 
