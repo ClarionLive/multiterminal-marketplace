@@ -97,13 +97,13 @@ Assess task size before entering any workflow:
 | Tier | Scope | Agents | Review | Kanban Ticket | Specialists |
 |------|-------|--------|--------|---------------|-------------|
 | **SMALL** | 1-2 files, obvious fix | 1 subagent (or do it yourself) | Pipeline (4 agents) | Optional | Pipeline agents |
-| **MEDIUM** | 3-5 files, clear plan | 1-2 coding agents | Pipeline (4 agents) | Recommended | Test Designer + Pipeline agents |
-| **LARGE** | Many files, needs design | Full team (2-3 coding + reviewer) | Pipeline (4 agents) | Required | All (DA, Test Designer + Pipeline agents) |
+| **MEDIUM** | 3-5 files, clear plan | 1-2 coding helpers (5.3b) | Pipeline (4 agents) | Recommended | Test Designer + Pipeline agents |
+| **LARGE** | Many files, needs design | Helper team (2-3 coding helpers, 5.3b) | Pipeline (4 agents) | Required | All (DA, Test Designer + Pipeline agents) |
 
 **Default to SMALL.** Examples: typo fix, button handler, color change = SMALL. New dialog, new endpoint = MEDIUM. New panel, new service layer = LARGE.
 
 **Several tickets at once (Owner rule, 2026-10-04):** when the Owner hands you two or more tickets, size each one, then run the independent ones **in parallel**:
-- **One agent per ticket.** Use a 5.3a subagent with `isolation: "worktree"`, or a 5.3b helper when the 5.3 table calls for one.
+- **One agent per ticket.** A MEDIUM or LARGE ticket gets a 5.3b helper; a SMALL one gets a 5.3a subagent with `isolation: "worktree"` (see "Choose by size" in 5.3).
 - **Own build output.** Give each agent its own build output folder wherever the build writes to a shared folder (in the MultiTerminal repo, `-p:SharedStagedPath=<per-ticket folder>`), so parallel builds never overwrite each other.
 - **One ticket each, end to end.** Each agent does its ticket's recon, plan, code, tests and commit on its own branch. It never merges, pushes or marks anything done.
 
@@ -315,7 +315,9 @@ There are two kinds of team, and they are not interchangeable:
 | Cost | Cheap, fast | A full session each; ~10–30s to boot |
 | Ends | Shutdown protocol | `close_helper` (from the pane that spawned it), or the Owner |
 
-**Default to 5.3a.** Use 5.3b only when the work must outlive your turn, the Owner wants to watch or steer it, it needs its own board identity or environment, or you need an agent that can disagree with you.
+**Choose by size (Owner rule, 2026-12-02).** MEDIUM and LARGE coding work goes to **5.3b** helpers, one per ticket or independent slice, so the Owner can watch and steer it and each helper has its own place on the board. Use **5.3a** subagents for a SMALL job you hand off, for research and lookups, and for the pipeline's review gates (Step 8 stays subagents). Use 5.3a for coding work too only when the Owner asks for it.
+
+This rule outlives a compaction: the agent rules print it again for a PM after every compaction, with the role line. If you find you have been coding MEDIUM work yourself or in subagents, stop at the next clean point and hand the rest to a helper.
 
 **If `TeamCreate` is not available in this session** (Claude Code's agent teams feature is not enabled), 5.3a still works without it: spawn the subagents with the Task/Agent tool and no `team_name`, and collect their results directly. Don't switch to helpers just because `TeamCreate` is missing.
 

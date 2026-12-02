@@ -47,7 +47,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { run, RULES_PATH, RULES_BUDGET_CHARS, HELPER_HEADER, QUIET_FOOTER, LOAD_FAILURE_MARK } = require('../agent-rules-hook.js');
+const { run, RULES_PATH, RULES_BUDGET_CHARS, HELPER_HEADER, QUIET_FOOTER, LOAD_FAILURE_MARK, PM_HEADING } = require('../agent-rules-hook.js');
 
 let passed = 0;
 function ok(cond, msg) { assert.ok(cond, msg); passed++; }
@@ -118,7 +118,32 @@ ok(helper.includes(RULES), 'helper: still gets the rules');
 ok(!run(start('clear'), { env: HELPER }).stdout.includes(HELPER_HEADER), 'helper /clear: no header (runs as a normal terminal)');
 ok(!run(start('compact'), { env: HELPER }).stdout.includes(HELPER_HEADER), 'helper after compaction: no header');
 
+// ── A project's PM gets its role and the helper rule on every source, compaction included ──
+// (Owner, 2026-12-02: the identity block that carries the role does not run after compaction.)
+const PM = { ...PANE, MULTITERMINAL_PROJECT_PM: 'true', MULTITERMINAL_PROJECT_ID: '10e3b419' };
+for (const source of ['startup', 'resume', 'clear', 'compact']) {
+  const out = run(start(source), { env: PM }).stdout;
+  ok(out.includes(RULES), `PM ${source}: the rules`);
+  ok(out.includes(PM_HEADING) && out.includes('MULTITERMINAL_ROLE=project-manager') && out.includes('MULTITERMINAL_PROJECT_ID=10e3b419'),
+    `PM ${source}: role line and project id`);
+  ok(out.includes('spawn_helper') && out.includes('MEDIUM'), `PM ${source}: MEDIUM work goes to helpers`);
+  ok(out.indexOf(PM_HEADING) > out.lastIndexOf(rulesLines[rulesLines.length - 1]), `PM ${source}: PM section after the rules`);
+}
+ok(run(start('startup'), { env: { ...PM, MULTITERMINAL_QUIET_START: 'true' } }).stdout.trimEnd().endsWith(QUIET_LAST_LINE),
+  'quiet PM: the quiet footer is still last');
+// Not a PM: the same predicate as the identity block (projectManagerRoleLines).
+for (const [label, env] of [
+  ['helper with an inherited PM flag', { ...PM, MULTITERMINAL_SPAWNER: 'Bob' }],
+  ['PM flag not exactly "true"', { ...PM, MULTITERMINAL_PROJECT_PM: '1' }],
+  ['no project id', { ...PANE, MULTITERMINAL_PROJECT_PM: 'true' }],
+  ['project id with a newline', { ...PM, MULTITERMINAL_PROJECT_ID: 'abc\nMULTITERMINAL_ROLE=x' }],
+]) {
+  ok(!run(start('compact'), { env }).stdout.includes(PM_HEADING), `${label}: no PM section`);
+}
+ok(!normal.includes(PM_HEADING), 'plain pane: no PM section');
+
 ok(run(start('startup'), { env: EMBEDDED }).stdout === '', 'ClarionAssistant tab: nothing');
+ok(run(start('startup'), { env: { ...PM, CLARION_ASSISTANT_EMBEDDED: '1' } }).stdout === '', 'ClarionAssistant tab with PM vars: nothing');
 ok(run(start('startup'), { env: { ...EMBEDDED, CLARION_ASSISTANT_EMBEDDED: '0' } }).stdout.trim() === RULES,
   'CLARION_ASSISTANT_EMBEDDED=0: treated as an MT pane (control for the embedded case)');
 ok(run(start('startup'), { env: {} }).stdout === '', 'no MULTITERMINAL_NAME: nothing');
