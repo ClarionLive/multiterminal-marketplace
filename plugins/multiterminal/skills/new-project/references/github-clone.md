@@ -32,13 +32,25 @@ Ask with AskUserQuestion: "What do you want to do with it?"
 - **Change someone else's repo** → suggest **fork** (your own copy on GitHub, which you can offer changes back from)
 - **Not sure** → ask whether they plan to change the code, then suggest
 
-Explain the suggestion in one or two sentences, then ask them to choose **Clone** or **Fork**. If it is archived, says no forking, or is already their fork, say what that means for the choice. The Owner decides.
+Explain the suggestion in one or two sentences, then ask them to choose **Clone** or **Fork**. Ask this on its own: do not ask about accounts until they have chosen Fork. If it is archived, says no forking, or is already their fork, say what that means for the choice. The Owner decides.
 
 ## G4: Fork (skip for a clone)
 A fork is public if the original is public. The bot cannot make one in the Owner's account, so the Owner does:
-1. Ask which account it should go in. Ask every time; never assume.
-2. Give them `https://github.com/OWNER/REPO/fork`, and say: pick that account as **Owner**, then press **Create fork**. If they already have a fork, it can be used as it is.
-3. When they say it is done, ask for the fork's address if you cannot tell it. Run `HELPER parse`, then `gh api "repos/FORK_OWNER/FORK_REPO" --jq '{full_name,fork,parent:.parent.full_name,source:.source.full_name}'`.
+1. Run `HELPER accounts`: the GitHub accounts saved in MultiTerminal (names only). Then ask, every time, even when there is only one: **"Which GitHub account should own the fork?"**
+   - 1 to 3 accounts: AskUserQuestion, one choice per account (label = `name`; show `login` when it differs), then **A different account**.
+   - 4 or more: a numbered text list ending with "A different account".
+   - None, or an `error`: go straight to the next line.
+   - **A different account**: ask in plain text, "What's the account name?" Check it with `HELPER parse "NAME/REPO"` and use the `owner` it returns.
+   - Never write "pick Other" or offer "Not needed": neither is a choice they can see or use here. If they type an answer instead of choosing, treat it as the account name.
+   Call the answer FORK_OWNER.
+2. Tell them what to do, with the real names filled in:
+   > 1. Open https://github.com/OWNER/REPO/fork
+   > 2. Set **Owner** to **FORK_OWNER**. (If it isn't listed, sign in to GitHub as an account that can use it.)
+   > 3. Press **Create fork**.
+   > 4. Come back here and say **done**.
+   >
+   > If you already have a fork there, just say **done**.
+3. When they say done, look for it: `gh api "repos/FORK_OWNER/REPO" --jq '{full_name,fork,parent:.parent.full_name,source:.source.full_name}'`. A new fork can take a few seconds, so on a 404 try once more. Ask for the fork's address only if it is still not found (they may have renamed it or picked another account, or it is private); run that through `HELPER parse` and look again. Use the `full_name` found, through `HELPER parse`, as FORK_OWNER/FORK_REPO.
 4. Continue only if `fork` is true and `parent` or `source` is the original. Otherwise say what is different and ask.
 
 ## G5: Download, without putting files in place yet
@@ -73,6 +85,7 @@ Set these, then go to **Step E2** (auto-discovery):
 - `PROJECT_ID`: keep the window's id if there is one. Never take one from the repo.
 - `HAS_GIT` = yes. Default branch = `branch`.
 - `git_repo_url`: the repo for a clone, and the **original** for a fork (GitHub watch reads it; the Owner chose this). Say so.
+- For a fork under an account from `HELPER accounts`, set `source_control_account_id` only if the Owner asks.
 - Team lead, default terminal and name: as already known. Suggest the repo's name if there is none.
 
 Differences from a normal Add Existing. These win over the steps in SKILL.md:

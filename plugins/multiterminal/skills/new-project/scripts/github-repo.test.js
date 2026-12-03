@@ -7,7 +7,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseAddress, fetchRepo, showFile, checkoutRepo, badNames, gitEnv, clean, Refusal } = require('./github-repo.js');
+const { parseAddress, accountNames, savedAccounts, fetchRepo, showFile, checkoutRepo, badNames, gitEnv, clean, Refusal } = require('./github-repo.js');
 
 function tmp(t) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-ghrepo-'));
@@ -293,4 +293,29 @@ test('output never carries a login from a URL, and the CLI reports a refusal as 
   const r = spawnSync(process.execPath, [path.join(__dirname, 'github-repo.js'), 'fetch', os.tmpdir(), 'https://gitlab.com/o/r'], { encoding: 'utf8' });
   assert.equal(r.status, 1);
   assert.match(JSON.parse(r.stdout).error, /github\.com/);
+});
+
+test('saved accounts: GitHub names only, never ids or tokens', async () => {
+  const reply = { accounts: [
+    { id: 'i1', displayName: 'Company', provider: 'github', username: 'company', hasToken: true, token: 'SECRET' },
+    { displayName: 'Again', provider: 'GitHub', username: 'COMPANY' },
+    { displayName: '', provider: 'github', username: 'me-2' },
+    { displayName: 'Other host', provider: 'gitlab', username: 'x' },
+    { displayName: 'Bad', provider: 'github', username: '$(calc)' },
+    { displayName: 'No login', provider: 'github' }, null,
+  ] };
+  assert.deepEqual(accountNames(reply), { accounts: [{ name: 'Company', login: 'company' }, { name: 'me-2', login: 'me-2' }] });
+  for (const r of [null, {}, { accounts: 'x' }]) assert.deepEqual(accountNames(r), { accounts: [] });
+  assert.deepEqual(await savedAccounts(async () => ({ ok: true, json: async () => reply })), accountNames(reply));
+  await assert.rejects(savedAccounts(async () => { throw new Error('down'); }), Refusal);
+  await assert.rejects(savedAccounts(async () => ({ ok: false, status: 500 })), Refusal);
+});
+
+test('the instructions list saved accounts and do not send the Owner to choices that are not there', () => {
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'references', 'github-clone.md'), 'utf8');
+  const g4 = doc.slice(doc.indexOf('## G4'), doc.indexOf('## G5'));
+  assert.ok(g4.length > 800);
+  assert.match(g4, /HELPER accounts/);
+  assert.match(g4, /A different account/);
+  assert.match(doc.slice(doc.indexOf('## G3'), doc.indexOf('## G4')), /do not ask about accounts until they have chosen Fork/);
 });
