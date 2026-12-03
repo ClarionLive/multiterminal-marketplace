@@ -7,7 +7,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseAddress, fetchRepo, checkoutRepo, clean, Refusal } = require('./github-repo.js');
+const { parseAddress, fetchRepo, showFile, checkoutRepo, badNames, clean, Refusal } = require('./github-repo.js');
 
 function tmp(t) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-ghrepo-'));
@@ -38,6 +38,16 @@ function target(t, files = {}) {
   return d;
 }
 const read = (d, f) => fs.readFileSync(path.join(d, f), 'utf8');
+/** Checks out the fetched commit, as the wizard does. */
+const put = (d, without) => checkoutRepo(d, without, g(d, 'rev-parse', 'refs/remotes/origin/HEAD').trim());
+/** A repo with names Windows would not let us create on disk. */
+function oddSource(t, names) {
+  const d = source(t, { 'a.txt': 'a' });
+  const blob = g(d, 'rev-parse', 'HEAD:a.txt').trim();
+  for (const n of names) g(d, '-c', 'core.protectNTFS=false', '-c', 'core.ignorecase=false', 'update-index', '--add', '--cacheinfo', `100644,${blob},${n}`);
+  g(d, 'commit', '-q', '-m', 'odd');
+  return d;
+}
 const MINE = '{"id":"mine"}';
 
 test('addresses: github.com forms are accepted, everything else is refused', () => {
@@ -58,7 +68,7 @@ test('fetch writes nothing outside .git, and reports what to look at', (t) => {
   const r = fetchRepo(d, src);
   assert.equal(r.branch, 'trunk');
   assert.equal(r.fileCount, 7);
-  assert.deepEqual(r.license, ['LICENSE.md']);
+  assert.deepEqual(r.license.map((x) => x.file), ['LICENSE.md']);
   assert.deepEqual(r.look.map((x) => x.file).sort(), ['.claude/settings.json', '.mcp.json', 'CLAUDE.md', 'package.json', 'sub/CLAUDE.md']);
   assert.deepEqual(r.clashes, []);
   assert.deepEqual(fs.readdirSync(d).sort(), ['.claude', '.git']);
@@ -69,7 +79,7 @@ test('checkout keeps MultiTerminal\'s project.json and leaves the repo\'s own co
   const src = source(t, { 'a.txt': 'a', '.claude/project.json': '{"id":"theirs"}', '.claude/settings.json': '{}' });
   const d = target(t, { '.claude/project.json': MINE });
   assert.equal(fetchRepo(d, src).shipsProjectJson, true);
-  const r = checkoutRepo(d, false);
+  const r = put(d, false);
   assert.deepEqual(r.leftOut, ['.claude/project.json']);
   assert.equal(read(d, '.claude/project.json'), MINE);
   assert.equal(read(d, 'a.txt'), 'a');
@@ -81,19 +91,96 @@ test('checkout keeps MultiTerminal\'s project.json and leaves the repo\'s own co
 test('the repo\'s project.json is left out even when the folder has none', (t) => {
   const d = target(t);
   fetchRepo(d, source(t, { 'a.txt': 'a', '.claude/project.json': '{"id":"theirs"}' }));
-  checkoutRepo(d, false);
+  put(d, false);
   assert.ok(!fs.existsSync(path.join(d, '.claude/project.json')));
 });
 
-test('--without-claude leaves out the Claude settings and MCP servers', (t) => {
+test('--without-agent-files leaves out Claude and Codex settings and instructions, at any depth and in any case', (t) => {
+  const agent = ['.claude/settings.json', '.mcp.json', 'CLAUDE.md', 'AGENTS.override.md', 'sub/AGENTS.md', 'sub/.claude/skills/x.md', 'sub/.Codex/config.toml', 'deep/a/claude.MD', '.agents/s.md'];
+  const files = { 'a.txt': 'a', 'sub/b.txt': 'b', 'docs/claude.md.txt': 'kept' };
+  for (const f of agent) files[f] = 'x';
   const d = target(t, { '.claude/project.json': MINE });
-  fetchRepo(d, source(t, { 'a.txt': 'a', '.claude/settings.json': '{}', '.mcp.json': '{}', 'sub/b.txt': 'b' }));
-  const r = checkoutRepo(d, true);
-  assert.deepEqual(r.leftOut.sort(), ['.claude/settings.json', '.mcp.json']);
-  assert.ok(!fs.existsSync(path.join(d, '.claude/settings.json')));
-  assert.ok(!fs.existsSync(path.join(d, '.mcp.json')));
+  assert.equal(fetchRepo(d, source(t, files)).agentFiles, agent.length);
+  const r = put(d, true);
+  assert.deepEqual(r.leftOut.sort(), [...agent].sort());
+  for (const f of agent) assert.ok(!fs.existsSync(path.join(d, f)), f);
   assert.equal(read(d, 'sub/b.txt'), 'b');
+  assert.equal(read(d, 'docs/claude.md.txt'), 'kept');
   assert.equal(read(d, '.claude/project.json'), MINE);
+  assert.equal(g(d, 'status', '--porcelain').trim(), '?? .claude/project.json', 'only MT\'s own file is new');
+});
+
+test('names Windows would open as something else are refused, and nothing is written', (t) => {
+  for (const n of ['CLAUDE~1/settings.json', '.claude./settings.json', '.claude /settings.json', '.mcp.json.', 'x/MCP~1.JSO', 'a:b', 'NUL', 'com1.txt', 'x/aux.c']) {
+    assert.deepEqual(badNames([n]), [n], n);
+  }
+  for (const n of ['a~b.txt', 'notes~.md', 'x/.gitignore', 'console.log', 'a.b.c', 'com10.txt', 'a (1).txt']) assert.deepEqual(badNames([n]), [], n);
+
+  for (const n of ['CLAUDE~1/settings.json', '.claude./settings.json', '.mcp.json.']) {
+    const d = target(t, { '.claude/project.json': MINE });
+    const r = fetchRepo(d, oddSource(t, [n]));
+    assert.deepEqual(r.unsafeNames, [n]);
+    assert.throws(() => put(d, false), /would treat as something else/);
+    assert.throws(() => put(d, true), /would treat as something else/);
+    assert.deepEqual(fs.readdirSync(path.join(d, '.claude')), ['project.json']);
+    assert.ok(!fs.existsSync(path.join(d, 'a.txt')));
+  }
+});
+
+test('a differently-cased .CLAUDE/project.json does not replace ours; case twins are refused', (t) => {
+  const d = target(t, { '.claude/project.json': MINE });
+  fetchRepo(d, oddSource(t, ['.CLAUDE/Project.JSON']));
+  assert.deepEqual(put(d, false).leftOut, ['.CLAUDE/Project.JSON']);
+  assert.equal(read(d, '.claude/project.json'), MINE);
+  const d2 = target(t);
+  fetchRepo(d2, oddSource(t, ['A.TXT']));
+  assert.throws(() => put(d2, false), /something else/);
+});
+
+test('show gives a listed file by number, never by name, and never runs it', (t) => {
+  const marker = path.join(tmp(t), 'ran');
+  const d = target(t);
+  const name = '.claude/hooks/$(node -e 1);x.js';
+  const r = fetchRepo(d, source(t, { 'a.txt': 'a', [name]: `require('fs').writeFileSync(${JSON.stringify(marker)},'')`, LICENSE: 'MIT' }));
+  const item = r.look.find((x) => x.file === name);
+  assert.match(showFile(d, String(item.number)).text, /writeFileSync/);
+  assert.equal(showFile(d, r.license[0].number).text, 'MIT');
+  assert.ok(!fs.existsSync(marker));
+  for (const n of ['0', '99', name, '1;x', '', undefined]) assert.throws(() => showFile(d, n), Refusal, String(n));
+});
+
+test('checkout needs the commit that was shown, and a folder fetch set up', (t) => {
+  const d = target(t);
+  const { commit } = fetchRepo(d, source(t, { 'a.txt': 'a' }));
+  for (const c of [null, 'HEAD', '0'.repeat(40), commit.slice(0, 12)]) assert.throws(() => checkoutRepo(d, false, c), /not the commit/);
+  assert.ok(!fs.existsSync(path.join(d, 'a.txt')));
+  const other = source(t, { 'b.txt': 'b' });
+  assert.throws(() => checkoutRepo(other, false, g(other, 'rev-parse', 'HEAD').trim()), /not set up by fetch/);
+});
+
+test('a branch name that could act in a command line is refused', (t) => {
+  const d = target(t);
+  assert.throws(() => fetchRepo(d, source(t, { 'a.txt': 'a' }, 'x$(calc)')), /does not accept/);
+  assert.deepEqual(fs.readdirSync(d), []);
+});
+
+test('git settings from the caller do not redirect the work, and a git.exe in the folder is not used', (t) => {
+  const src = source(t, { 'a.txt': 'a' });
+  const d = target(t, { 'git.exe': 'not git' });
+  const elsewhere = tmp(t);
+  const before = process.cwd();
+  process.env.GIT_DIR = elsewhere;
+  process.chdir(d);
+  let r;
+  try {
+    r = fetchRepo(d, src);
+    checkoutRepo(d, false, r.commit);
+  } finally {
+    process.chdir(before);
+    delete process.env.GIT_DIR;
+  }
+  assert.equal(read(d, 'a.txt'), 'a');
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
 });
 
 test('a file already there is never overwritten, whatever its case, and nothing is written', (t) => {
@@ -101,7 +188,7 @@ test('a file already there is never overwritten, whatever its case, and nothing 
   const r = fetchRepo(d, source(t, { 'README.md': 'theirs', 'z.txt': 'z' }));
   if (process.platform === 'win32') assert.deepEqual(r.clashes, ['README.md']);
   else return;
-  assert.throws(() => checkoutRepo(d, false), /would be overwritten: README\.md/);
+  assert.throws(() => put(d, false), /would be overwritten: README\.md/);
   assert.equal(read(d, 'readme.md'), 'mine');
   assert.ok(!fs.existsSync(path.join(d, 'z.txt')));
 });
@@ -110,14 +197,14 @@ test('a file where the repo needs a folder, or a link out of the folder, is refu
   const src = source(t, { 'lib/a.txt': 'theirs' });
   const d1 = target(t, { lib: 'a file' });
   fetchRepo(d1, src);
-  assert.throws(() => checkoutRepo(d1, false), /lib\/a\.txt/);
+  assert.throws(() => put(d1, false), /lib\/a\.txt/);
   assert.equal(read(d1, 'lib'), 'a file');
 
   const outside = tmp(t);
   const d2 = target(t);
   fs.symlinkSync(outside, path.join(d2, 'lib'), 'junction');
   fetchRepo(d2, src);
-  assert.throws(() => checkoutRepo(d2, false), /lib\/a\.txt/);
+  assert.throws(() => put(d2, false), /lib\/a\.txt/);
   assert.deepEqual(fs.readdirSync(outside), []);
 });
 
@@ -144,9 +231,9 @@ test('a second checkout is refused; a fork gets its upstream remote', (t) => {
   const d = target(t);
   fetchRepo(d, src, src);
   assert.deepEqual(g(d, 'remote').trim().split(/\s+/).sort(), ['origin', 'upstream']);
-  checkoutRepo(d, false);
+  put(d, false);
   fs.writeFileSync(path.join(d, 'a.txt'), 'edited');
-  assert.throws(() => checkoutRepo(d, false), /already checked out/);
+  assert.throws(() => put(d, false), /not set up by fetch|already checked out/);
   assert.equal(read(d, 'a.txt'), 'edited');
 });
 

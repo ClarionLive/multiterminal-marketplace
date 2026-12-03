@@ -25,6 +25,22 @@ Specialists:  [auto-seeded from ~/.claude/agents/]
 To open this project in MultiTerminal, reload the project panel or restart the app.
 ```
 
+## Cloned or Forked
+```
+Project set up from GitHub!
+
+  Name:     PROJECT_NAME
+  ID:       PROJECT_ID
+  Path:     PROJECT_PATH
+  From:     [clone of OWNER/REPO | fork FORK_OWNER/FORK_REPO of OWNER/REPO]
+  Branch:   BRANCH
+  Watching: [the repo, or the original for a fork]
+  License:  [license, or "none found"]
+  Left out: [agent files left out, or "nothing"; LFS files or submodules not downloaded]
+
+Nothing was run, committed or pushed.
+```
+
 ## Add Existing
 ```
 Existing project registered successfully!
