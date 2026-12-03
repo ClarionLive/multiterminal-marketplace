@@ -42,6 +42,7 @@ function parseAddress(text) {
 function clean(text) {
   return String(text || '')
     .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1')
+    .replace(/\b(authorization|bearer|basic)\b[:\s]+\S+(?:\s+\S{16,})?/gi, '$1 (hidden)')
     // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x1f\x7f]+/g, ' ')
     // Invisible and direction-changing characters, which can make a name look like another one.
@@ -57,7 +58,7 @@ function findGit() {
   const names = process.platform === 'win32' ? ['git.exe'] : ['git'];
   for (const dir of (process.env.PATH || process.env.Path || '').split(path.delimiter)) {
     const d = dir.replace(/^"|"$/g, '');
-    if (!path.isAbsolute(d)) continue;
+    if (process.platform === 'win32' ? !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(d) : !path.isAbsolute(d)) continue;
     for (const n of names) {
       const p = path.join(d, n);
       if (fs.existsSync(p)) { gitExe = p; return p; }
@@ -71,8 +72,20 @@ function findGit() {
 function gitEnv() {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (!/^GIT_/i.test(k) || /^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)$/i.test(k)) env[k] = v;
+    if (!/^GIT_/i.test(k)) env[k] = v;
   }
+  // Only the login entries; any other setting passed this way (filters, hooks, aliases) is dropped.
+  const count = Math.min(Number(process.env.GIT_CONFIG_COUNT) || 0, 100);
+  let n = 0;
+  for (let i = 0; i < count; i++) {
+    const key = process.env[`GIT_CONFIG_KEY_${i}`];
+    const value = process.env[`GIT_CONFIG_VALUE_${i}`];
+    if (key === undefined || value === undefined || !/^(?:credential\.|http\..*\.extraheader$)/i.test(key)) continue;
+    env[`GIT_CONFIG_KEY_${n}`] = key;
+    env[`GIT_CONFIG_VALUE_${n}`] = value;
+    n++;
+  }
+  if (n > 0) env.GIT_CONFIG_COUNT = String(n);
   return { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_LFS_SKIP_SMUDGE: '1', NoDefaultCurrentDirectoryInExePath: '1' };
 }
 
@@ -138,14 +151,22 @@ function isLeftOut(file, withoutAgentFiles) {
   return PROJECT_JSON.test(file) || (withoutAgentFiles && AGENT_FILES.test(file));
 }
 
+/** A letter that is not plain ASCII but can stand for one (a long s, a full-width letter) in a watched name. */
+function looksLikeWatched(file) {
+  // eslint-disable-next-line no-control-regex
+  if (/^[\x00-\x7f]*$/.test(file)) return false;
+  const folded = file.normalize('NFKC').replace(/[\u200b-\u200f\u2060-\u2064\ufeff]/g, '').toUpperCase().toLowerCase();
+  return [PROJECT_JSON, AGENT_FILES].some((re) => re.test(folded) && !re.test(file));
+}
+
 /**
  * Names Windows would open as something else: a trailing dot or space, a stream (a:b), a short name
  * (CLAUDE~1), a backslash or a device name. They could reach .claude under a name no rule matches,
  * so a repo containing one is refused as a whole.
  */
 function badNames(files) {
-  return files.filter((f) => f.split('/').some((c) =>
-    c === '' || c === '.' || c === '..'
+  return files.filter((f) => looksLikeWatched(f) || f.split('/').some((c) =>
+    c === '' || c === '.' || c === '..' || /^\.git$/i.test(c)
     || /[. ]$/.test(c) || /^ /.test(c)
     // eslint-disable-next-line no-control-regex
     || /[\x00-\x1f<>:"|?*\\]/.test(c)
@@ -217,18 +238,31 @@ function fetchRepo(dir, url, upstreamUrl) {
     if (!head) throw new Refusal('The repository is empty (it has no default branch).');
     branch = head[1];
     // Plain characters only: the branch name is the repo's, and agents put it in later commands.
-    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch)) throw new Refusal('Its default branch has a name this wizard does not accept.');
+    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch)) throw new Refusal('Its default branch has a name this wizard does not accept. Download it yourself and choose Add Existing.');
     git(folder, ['check-ref-format', '--branch', branch]);
     git(folder, ['fetch', '-q', '--no-recurse-submodules', 'origin'], { timeout: 30 * 60 * 1000 });
     if (upstreamUrl) git(folder, ['fetch', '-q', '--no-recurse-submodules', 'upstream'], { timeout: 30 * 60 * 1000 });
     git(folder, ['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${branch}`]);
+    return describe(folder);
   } catch (e) {
     // Only the .git this call made, and nothing else in the folder.
     try { fs.rmSync(dotGit, { recursive: true, force: true }); } catch { /* reported below */ }
     if (fs.existsSync(dotGit)) throw new Refusal(`${e.message} (A partial .git was left in the folder.)`);
     throw e;
   }
-  return describe(folder);
+}
+
+/** true, false, or null when it could not be told. Bounded: a repo may hold thousands of .gitattributes. */
+function usesLfs(folder, ref, files) {
+  const attrs = files.filter((f) => /(?:^|\/)\.gitattributes$/i.test(f));
+  for (const f of attrs.slice(0, 20)) {
+    try {
+      const blob = `${ref}:${f}`;
+      if (Number(git(folder, ['cat-file', '-s', blob])) > 65536) return null;
+      if (/filter=lfs/.test(git(folder, ['cat-file', 'blob', blob]))) return true;
+    } catch { return null; }
+  }
+  return attrs.length > 20 ? null : false;
 }
 
 function defaultBranch(folder) {
@@ -253,7 +287,7 @@ function describe(folder) {
     lookTotal: look.length,
     agentFiles: files.filter((f) => AGENT_FILES.test(f) && !PROJECT_JSON.test(f)).length,
     unsafeNames: [...badNames(files), ...caseTwins(files)].slice(0, 20).map(clean),
-    usesLfs: files.some((f) => /(?:^|\/)\.gitattributes$/i.test(f) && /filter=lfs/.test(git(folder, ['cat-file', 'blob', `${ref}:${f}`]))),
+    usesLfs: usesLfs(folder, ref, files),
     usesSubmodules: files.some((f) => /^\.gitmodules$/i.test(f)),
     shipsProjectJson: files.some((f) => PROJECT_JSON.test(f)),
     clashes: findClashes(folder, files.filter((f) => !isLeftOut(f, false))).slice(0, 50).map(clean),
@@ -268,6 +302,11 @@ function fetchedFolder(dir) {
   if (!st.isDirectory() || st.isSymbolicLink()) throw new Refusal('This folder was not set up by fetch.');
   const config = fs.readFileSync(path.join(folder, '.git', 'config'), 'utf8');
   if (!/\[multiterminal\]\s*newproject = fetched\b/.test(config)) throw new Refusal('This folder was not set up by fetch. Nothing was changed.');
+  // The marker alone can be copied. A .git that came from somewhere else could define a filter or alias
+  // that runs a program, so only settings fetch makes are accepted.
+  const extra = git(folder, ['config', '--local', '--no-includes', '--name-only', '--list', '-z']).split('\0').filter(Boolean)
+    .find((k) => !/^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|longpaths|sparsecheckout|sparsecheckoutcone)|extensions\.(?:objectformat|refstorage)|remote\.(?:origin|upstream)\.(?:url|fetch)|multiterminal\.newproject|sparse\.expectfilesoutsideofpatterns)$/i.test(k));
+  if (extra) throw new Refusal('This folder was not set up by fetch: its git settings have something extra. Nothing was changed.');
   return folder;
 }
 
@@ -277,7 +316,9 @@ function showFile(dir, number) {
   const items = listed(treeFiles(folder, ref));
   const n = Number(number);
   if (!Number.isInteger(n) || n < 1 || n > items.length) throw new Refusal(`Give a number from 1 to ${items.length}.`);
-  const text = git(folder, ['cat-file', 'blob', `${ref}:${items[n - 1].file}`]);
+  const blob = `${ref}:${items[n - 1].file}`;
+  if (Number(git(folder, ['cat-file', '-s', blob])) > 4 * 1024 * 1024) throw new Refusal('That file is too big to show.');
+  const text = git(folder, ['cat-file', 'blob', blob]);
   const LIMIT = 20000;
   return {
     file: clean(items[n - 1].file),
@@ -312,6 +353,7 @@ function checkoutRepo(dir, withoutAgentFiles, commit) {
     throw new Refusal(`These files are already in the folder and would be overwritten: ${shown}${clashes.length > 10 ? ' …' : ''}. Nothing was written.`);
   }
 
+  const hadBefore = new Set(leftOut.filter((f) => fs.existsSync(path.join(folder, f))));
   if (leftOut.length > 0) {
     const rules = withoutAgentFiles ? [...RULES_ALWAYS, ...RULES_AGENT] : RULES_ALWAYS;
     git(folder, ['config', 'core.sparseCheckout', 'true']);
@@ -326,7 +368,7 @@ function checkoutRepo(dir, withoutAgentFiles, commit) {
     try {
       kept = git(folder, ['sparse-checkout', 'check-rules', '-z', '--no-cone', '--rules-file', rulesFile], { input: files.join('\0') + '\0' });
     } catch (e) {
-      throw new Refusal(`Leaving files out needs Git 2.41 or newer. Nothing was written. (${e.message})`);
+      throw new Refusal(`Git could not check which files would be left out (it may be too old). Nothing was written. (${e.message})`);
     }
     const expected = new Set(files.filter((f) => !isLeftOut(f, withoutAgentFiles)));
     const got = kept.split('\0').filter(Boolean);
@@ -335,6 +377,11 @@ function checkoutRepo(dir, withoutAgentFiles, commit) {
     }
   }
   git(folder, ['checkout', '-q', '-b', branch, '--track', `origin/${branch}`], { timeout: 30 * 60 * 1000 });
+  // The last check is the disk itself.
+  const arrived = leftOut.filter((f) => !hadBefore.has(f) && fs.existsSync(path.join(folder, f)));
+  if (arrived.length > 0) {
+    throw new Refusal(`STOP: files that should have been left out were written: ${arrived.slice(0, 5).map(clean).join(', ')}. Do not open this folder in Claude or Codex.`);
+  }
   git(folder, ['config', 'multiterminal.newproject', 'done']);
   return { branch, commit: git(folder, ['rev-parse', 'HEAD']).trim(), files: files.length - leftOut.length, leftOut: leftOut.slice(0, 50).map(clean) };
 }
@@ -356,7 +403,7 @@ function main(argv) {
   throw new Refusal('Use: parse <address> | fetch <folder> <address> [--upstream <address>] | show <folder> <number> | checkout <folder> --commit <sha> [--without-agent-files]');
 }
 
-module.exports = { parseAddress, fetchRepo, showFile, checkoutRepo, findClashes, badNames, clean, Refusal };
+module.exports = { parseAddress, fetchRepo, showFile, checkoutRepo, findClashes, badNames, gitEnv, clean, Refusal };
 
 if (require.main === module) {
   try {

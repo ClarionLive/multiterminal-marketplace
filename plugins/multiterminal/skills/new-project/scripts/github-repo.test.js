@@ -7,7 +7,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseAddress, fetchRepo, showFile, checkoutRepo, badNames, clean, Refusal } = require('./github-repo.js');
+const { parseAddress, fetchRepo, showFile, checkoutRepo, badNames, gitEnv, clean, Refusal } = require('./github-repo.js');
 
 function tmp(t) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-ghrepo-'));
@@ -127,6 +127,50 @@ test('names Windows would open as something else are refused, and nothing is wri
   }
 });
 
+test('look-alike letters in a watched name are refused; ordinary non-English names are not', () => {
+  for (const n of ['.mcp.j\u017fon', '.claude/\uff50roject.json', '\uff23LAUDE.md', 'x/AGENT\u017f.md']) assert.deepEqual(badNames([n]), [n], n);
+  for (const n of ['stra\u00dfe.txt', '\u65e5\u672c.md', 'caf\u00e9/a.txt']) assert.deepEqual(badNames([n]), [], n);
+});
+
+test('a .git from somewhere else that copies the marker is refused before any of its filters run', (t) => {
+  const src = source(t, { 'a.txt': 'a', '.gitattributes': '* filter=x' });
+  const marker = path.join(tmp(t), 'ran');
+  const d = target(t);
+  const { commit } = fetchRepo(d, src);
+  g(d, 'config', 'filter.x.smudge', `node -e "require('fs').writeFileSync(process.argv[1],'')" "${marker.replace(/\\/g, '/')}"`);
+  assert.throws(() => checkoutRepo(d, false, commit), /something extra/);
+  assert.throws(() => showFile(d, 1), /something extra/);
+  assert.ok(!fs.existsSync(marker));
+});
+
+test('a filter passed through the caller\'s GIT_CONFIG settings is dropped, and the login entries are kept', (t) => {
+  const src = source(t, { 'a.txt': 'a', '.gitattributes': '* filter=x' });
+  const marker = path.join(tmp(t), 'ran');
+  const d = target(t);
+  const keep = { ...process.env };
+  t.after(() => { for (const k of Object.keys(process.env)) if (/^GIT_CONFIG_/.test(k)) { if (k in keep) process.env[k] = keep[k]; else delete process.env[k]; } });
+  Object.assign(process.env, {
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: 'filter.x.smudge', GIT_CONFIG_VALUE_0: `node -e "require('fs').writeFileSync(process.argv[1],'')" "${marker.replace(/\\/g, '/')}"`,
+    GIT_CONFIG_KEY_1: 'credential.https://github.com.helper', GIT_CONFIG_VALUE_1: 'x',
+  });
+  const { commit } = fetchRepo(d, src);
+  checkoutRepo(d, false, commit);
+  assert.ok(!fs.existsSync(marker));
+  const env = gitEnv();
+  assert.equal(env.GIT_CONFIG_COUNT, '1');
+  assert.equal(env.GIT_CONFIG_KEY_0, 'credential.https://github.com.helper');
+  assert.equal(env.GIT_CONFIG_KEY_1, undefined);
+});
+
+test('a .gitattributes that cannot be read does not leave a half-made folder', (t) => {
+  const src = source(t, { 'a.txt': 'a' });
+  g(src, 'update-index', '--add', '--cacheinfo', `160000,${g(src, 'rev-parse', 'HEAD').trim()},sub/.gitattributes`);
+  g(src, 'commit', '-q', '-m', 'gitlink');
+  assert.equal(fetchRepo(target(t), src).usesLfs, null);
+  assert.equal(fetchRepo(target(t), source(t, { '.gitattributes': '*.bin filter=lfs' })).usesLfs, true);
+});
+
 test('a differently-cased .CLAUDE/project.json does not replace ours; case twins are refused', (t) => {
   const d = target(t, { '.claude/project.json': MINE });
   fetchRepo(d, oddSource(t, ['.CLAUDE/Project.JSON']));
@@ -244,6 +288,7 @@ test('no hook from the machine\'s git template is installed, and submodules are 
 });
 
 test('output never carries a login from a URL, and the CLI reports a refusal as JSON', () => {
+  assert.ok(!clean('bad value AUTHORIZATION: basic eGFjY2Vzcy10b2tlbjpTRUNSRVQ= end').includes('eGFj'));
   assert.equal(clean('fatal: https://x-access-token:SECRET@github.com/o/r'), 'fatal: https://github.com/o/r');
   const r = spawnSync(process.execPath, [path.join(__dirname, 'github-repo.js'), 'fetch', os.tmpdir(), 'https://gitlab.com/o/r'], { encoding: 'utf8' });
   assert.equal(r.status, 1);

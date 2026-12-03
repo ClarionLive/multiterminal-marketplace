@@ -155,8 +155,9 @@ If "Create it" → Step 7.
 
 # CLONE OR FORK PATH (Steps G1-G7)
 
-Follow `references/github-clone.md`. It joins the Add Existing path at Step E2, and lists what differs
-in Steps 9-11 (no `.gitignore`, no commit, no push).
+Follow `references/github-clone.md`. It joins the Add Existing path at Step E2. Its "Differences" list
+**overrides E2, E4.4 and Steps 9-13 below** (no `.gitignore`, no commit, no push, no auto-commit, no
+unconfirmed commands). Keep that list in view until the end.
 
 ---
 
@@ -211,7 +212,7 @@ Suggest archetype based on detected type (see mapping table in `references/arche
 Only ask about fields that are truly empty and have no archetype default. Common gaps: deploy path, launch command, description.
 
 ### E4.4: Git settings
-If git found: confirm remote URL, branch, auto-commit (default: yes).
+Cloned or forked: skip this step (G7). If git found: confirm remote URL, branch, auto-commit (default: yes).
 If no git: offer to initialize or skip.
 
 ## Step E5: Build & Display Proposal
@@ -309,7 +310,7 @@ Call once per field that needs setting: `build_command`, `deploy_command`, `laun
 `git_repo_url`, `git_default_branch`, `git_auto_commit`, `current_version`, `description`,
 `default_terminal`.
 
-Skip fields that are empty or not applicable. Run multiple update calls in parallel where possible.
+Cloned or forked: G7 decides which of these may be set. Skip fields that are empty or not applicable. Run multiple update calls in parallel where possible.
 
 ### 12.3: Association records
 
