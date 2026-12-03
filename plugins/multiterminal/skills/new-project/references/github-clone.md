@@ -35,7 +35,7 @@ Ask with AskUserQuestion: "What do you want to do with it?"
 Explain the suggestion in one or two sentences, then ask them to choose **Clone** or **Fork**. Ask this on its own: do not ask about accounts until they have chosen Fork. If it is archived, says no forking, or is already their fork, say what that means for the choice. The Owner decides.
 
 ## G4: Fork (skip for a clone)
-A fork is public if the original is public. The bot cannot make one in the Owner's account, so the Owner does:
+A fork is public if the original is public. MultiTerminal makes it with the Owner's saved account, after they press a button in a MultiTerminal window. The links below are only the fallback.
 1. Run `HELPER accounts`: the GitHub accounts saved in MultiTerminal (names only). Then ask, every time, even when there is only one: **"Which GitHub account should own the fork?"**
    - 1 to 3 accounts: AskUserQuestion, one choice per account (label = `name`; show `login` when it differs), then **A different account**.
    - 4 or more: a numbered text list ending with "A different account".
@@ -43,15 +43,20 @@ A fork is public if the original is public. The bot cannot make one in the Owner
    - **A different account**: ask in plain text, "What's the account name?" Check it with `HELPER parse "NAME/REPO"` and use the `owner` it returns.
    - Never write "pick Other" or offer "Not needed": neither is a choice they can see or use here. If they type an answer instead of choosing, treat it as the account name.
    Call the answer FORK_OWNER.
-2. Tell them what to do, with the real names filled in:
+2. If they chose one of the saved accounts, say one line first: "MultiTerminal is about to ask you. Press **Make the fork** to go ahead." Then run `HELPER fork FORK_OWNER OWNER/REPO` with a Bash timeout of 330000 (it waits for their answer). Never press that button, and never answer for them.
+   - `result` **done**: the fork is `fullName`. Run `HELPER parse` on it, use that as FORK_OWNER/FORK_REPO, and go to G5.
+   - **copying**: wait 30 seconds, then look for `fullName` as in step 4.
+   - **not_approved**: they said no, or did not answer. Nothing was made. Ask: **Ask again**, **Clone instead** or **Stop**. Never ask again on your own.
+   - `error`: tell them the reason. If it says the fork may have been made, have them check before any new try. Otherwise go on to step 3.
+3. Fallback only (a different account, or the step above failed). Tell them what to do, with the real names filled in:
    > 1. Open https://github.com/OWNER/REPO/fork
    > 2. Set **Owner** to **FORK_OWNER**. (If it isn't listed, sign in to GitHub as an account that can use it.)
    > 3. Press **Create fork**.
    > 4. Come back here and say **done**.
    >
    > If you already have a fork there, just say **done**.
-3. When they say done, look for it: `gh api "repos/FORK_OWNER/REPO" --jq '{full_name,fork,parent:.parent.full_name,source:.source.full_name}'`. A new fork can take a few seconds, so on a 404 try once more. Ask for the fork's address only if it is still not found (they may have renamed it or picked another account, or it is private); run that through `HELPER parse` and look again. Use the `full_name` found, through `HELPER parse`, as FORK_OWNER/FORK_REPO.
-4. Continue only if `fork` is true and `parent` or `source` is the original. Otherwise say what is different and ask.
+4. When they say done, look for it: `gh api "repos/FORK_OWNER/REPO" --jq '{full_name,fork,parent:.parent.full_name,source:.source.full_name}'`. A new fork can take a few seconds, so on a 404 try once more. Ask for the fork's address only if it is still not found (they may have renamed it or picked another account, or it is private); run that through `HELPER parse` and look again. Use the `full_name` found, through `HELPER parse`, as FORK_OWNER/FORK_REPO.
+5. Continue only if `fork` is true and `parent` or `source` is the original. Otherwise say what is different and ask.
 
 ## G5: Download, without putting files in place yet
 Find the folder:

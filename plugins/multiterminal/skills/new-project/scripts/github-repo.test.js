@@ -7,7 +7,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseAddress, accountNames, savedAccounts, fetchRepo, showFile, checkoutRepo, badNames, gitEnv, clean, Refusal } = require('./github-repo.js');
+const { parseAddress, accountNames, savedAccounts, forkRepo, fetchRepo, showFile, checkoutRepo, badNames, gitEnv, clean, Refusal } = require('./github-repo.js');
 
 function tmp(t) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-ghrepo-'));
@@ -318,4 +318,43 @@ test('the instructions list saved accounts and do not send the Owner to choices 
   assert.match(g4, /HELPER accounts/);
   assert.match(g4, /A different account/);
   assert.match(doc.slice(doc.indexOf('## G3'), doc.indexOf('## G4')), /do not ask about accounts until they have chosen Fork/);
+});
+
+test('fork: asks only this computer, and reports only its own words', async () => {
+  const env = { MULTITERMINAL_LAUNCH_NONCE: 'n1' };
+  const calls = [];
+  const answer = (status, body) => async (url, opt) => {
+    calls.push([url, opt]);
+    return { ok: status < 300, status, json: async () => body };
+  };
+  const done = { result: 'done', fullName: 'me/r', url: 'x', token: 'SECRET', message: 'ready' };
+  assert.deepEqual(await forkRepo('me', 'https://github.com/o/r', answer(200, done), env), { result: 'done', message: 'ready', fullName: 'me/r' });
+  assert.equal(calls[0][0], 'http://localhost:5050/api/github/fork');
+  assert.equal(calls[0][1].redirect, 'error');
+  assert.deepEqual(JSON.parse(calls[0][1].body), { login: 'me', owner: 'o', repo: 'r' });
+  assert.equal(calls[0][1].headers['X-MultiTerminal-Launch-Nonce'], 'n1');
+  assert.deepEqual(await forkRepo('me', 'o/r', answer(200, { result: 'not_approved', message: 'no', fullName: 'me/r' }), env), { result: 'not_approved', message: 'no' });
+  assert.equal((await forkRepo('me', 'o/r', answer(202, { ...done, result: 'copying' }), env)).result, 'copying');
+
+  const before = calls.length;
+  for (const [login, address, e] of [['$(x)', 'o/r', env], ['', 'o/r', env], ['me', 'https://evil.com/o/r', env], ['me', 'o/r', {}]]) {
+    await assert.rejects(forkRepo(login, address, answer(200, done), e), Refusal);
+  }
+  assert.equal(calls.length, before, 'a bad request is never sent');
+
+  for (const bad of [{ ...done, fullName: 'else/r' }, { ...done, fullName: '$(x)' }, { result: 'other' }, null]) {
+    await assert.rejects(forkRepo('me', 'o/r', answer(200, bad), env), Refusal);
+  }
+  await assert.rejects(forkRepo('me', 'o/r', answer(404, { detail: 'no saved login' }), env), /no saved login/);
+  await assert.rejects(forkRepo('me', 'o/r', answer(404, null), env), /too old/);
+  const fails = (code) => async () => { throw Object.assign(new Error('x'), { cause: { code } }); };
+  await assert.rejects(forkRepo('me', 'o/r', fails('ECONNREFUSED'), env), /nothing was made/);
+  await assert.rejects(forkRepo('me', 'o/r', fails('ECONNRESET'), env), /may or may not/);
+});
+
+test('the instructions use the MultiTerminal fork before the links', () => {
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'references', 'github-clone.md'), 'utf8');
+  const g4 = doc.slice(doc.indexOf('## G4'), doc.indexOf('## G5'));
+  assert.ok(g4.indexOf('HELPER fork') > 0 && g4.indexOf('HELPER fork') < g4.indexOf('/fork\n'));
+  assert.match(g4, /Never press that button/);
 });
