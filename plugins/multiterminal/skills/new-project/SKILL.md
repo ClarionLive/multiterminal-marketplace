@@ -4,7 +4,8 @@ description: >
   Interactive wizard for onboarding projects into MultiTerminal. Trigger when the user wants to
   start, create, scaffold, or initialize a NEW project from an archetype (Clarion COM, WebView2,
   Clarion App, MT Feature, Generic C#), OR when they want to register, add, import, or onboard an
-  EXISTING project folder so MultiTerminal can track it. Covers any "I have a folder I want
+  EXISTING project folder so MultiTerminal can track it, OR when they want to clone or fork a
+  GitHub repo as a new project. Covers any "I have a folder I want
   MultiTerminal to know about" or "I want to start building something new" intent.
   Do NOT use for modifying existing registered projects or adding features to them.
 version: 3.0.0
@@ -12,9 +13,10 @@ version: 3.0.0
 
 # /new-project — Project Wizard (Create New or Add Existing)
 
-Two modes:
+Three modes:
 - **Create New** — Scaffold folders, pick archetype, init git, register in MultiTerminal
 - **Add Existing** — Point at an existing folder, auto-discover project details, confirm, register
+- **Clone or fork a GitHub repo** — Get the repo, help decide clone or fork, then register it (`references/github-clone.md`)
 
 Reference files in `references/` contain lookup data (archetypes, templates, SQL). This file has the flow logic only.
 
@@ -69,8 +71,9 @@ Glob: *.sln, **/*.csproj, .git, package.json  (all at PROJECT_PATH)
 Use AskUserQuestion:
 - **Create New** — "Scaffold a new project from scratch with folder structure, git init, and archetype defaults"
 - **Add Existing** — "Register an existing project folder — I'll scan it and auto-discover the details"
+- **Clone or fork a GitHub repo** — "Start from a repo on GitHub — I'll help you choose, then set it up"
 
-Create New → Step 1 | Add Existing → Step E1
+Create New → Step 1 | Add Existing → Step E1 | Clone or fork → Step G1 in `references/github-clone.md`
 
 ---
 
@@ -84,15 +87,19 @@ Store as: `PROJECT_NAME`, `PROJECT_DESCRIPTION`
 
 ## Step 2: Archetype Selection
 
-Use AskUserQuestion with options:
+Print this numbered list as plain text and ask for a number. Do NOT use AskUserQuestion here: it shows
+at most four choices, so some of these would be hidden. Accept a number or a name.
+
 1. **Clarion COM** — C# COM control for Clarion
 2. **Clarion WebView2** — C# WebView2 control for Clarion
 3. **Clarion App** — Native Clarion application
 4. **MultiTerminal Feature** — New feature for the MultiTerminal codebase
 5. **Generic C#** — Standard .NET class library, WinForms, or console app
-6. **Other** — Follow up with technology/stack questions, default to Generic C#
+6. **Clone or fork a GitHub repo** — Start from a repo on GitHub; I'll help you choose
+7. **Other** — Follow up with technology/stack questions, default to Generic C#
 
-Store as: `ARCHETYPE`
+If they pick 6, leave this path: read `references/github-clone.md` and go to Step G1.
+Otherwise store as: `ARCHETYPE`
 
 ## Step 3: Archetype-Specific Questions
 
@@ -143,6 +150,13 @@ Use AskUserQuestion:
 
 If options 2-4: update, re-display proposal, ask again.
 If "Create it" → Step 7.
+
+---
+
+# CLONE OR FORK PATH (Steps G1-G7)
+
+Follow `references/github-clone.md`. It joins the Add Existing path at Step E2, and lists what differs
+in Steps 9-11 (no `.gitignore`, no commit, no push).
 
 ---
 
@@ -225,7 +239,7 @@ Same flow as Step 6. After approval → Step 7.
 
 ## Step 9: Generate .gitignore
 
-Skip if `.gitignore` already exists (check via Glob first).
+Skip if `.gitignore` already exists (check via Glob first), and for a cloned or forked repo.
 
 Use the template matching the archetype's `gitignore_template` field from `references/gitignore-templates.md`.
 
@@ -262,8 +276,9 @@ For Add Existing with pre-existing file: preserve `createdAt`, `changeLog`, `cur
 - Before committing, check if git user identity is configured: `git config user.name`. If empty, set it: `git config user.name "Project Owner"` and `git config user.email "owner@example.com"` (local to the repo). Ask the user for their preferred name/email if possible.
 
 **Scenarios:**
+- **Cloned or forked from GitHub**: commit nothing and push nothing. See G7 in `references/github-clone.md`.
 - **Create New (no .git)**: `git init`, `checkout -b main`, stage specific files by name (e.g., `git add .gitignore .claude/project.json`), commit with Co-Authored-By tag.
-- **Add Existing (has .git)**: Stage only `.claude/project.json` and `.gitignore` by name, commit as "Register PROJECT_NAME in MultiTerminal".
+- **Add Existing (has .git, not just cloned or forked)**: Stage only `.claude/project.json` and `.gitignore` by name, commit as "Register PROJECT_NAME in MultiTerminal".
 - **Add Existing (no git, user chose init)**: Same as Create New.
 - **Add Existing (no git, user skipped)**: Skip entirely.
 
