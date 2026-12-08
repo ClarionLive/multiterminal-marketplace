@@ -24,7 +24,7 @@
 // the run stays fast. unit-safety-kill-targets.js covers the table (ticket b5d8ecdf).
 process.env.MT_SAFETY_NO_PROCESS_TABLE = '1';
 const { spawnSync } = require('child_process');
-const { run } = require('../safety-hook.js');
+const { run, _internals } = require('../safety-hook.js');
 
 const KILL_REASON = 'Process termination detected';
 
@@ -213,12 +213,16 @@ for (const command of MENTIONS) {
   if (reason.startsWith(KILL_REASON)) failures.push(`should NOT ask, but asked: ${command}`);
 }
 
+// Every KILLS case must be SEEN as a kill. Since ticket a7073e7c (Owner decision
+// 2026-12-08) one the hook cannot follow no longer asks unless it may hit
+// MultiTerminal, claude or a runtime every agent runs, so the decision may be an
+// ask or no answer, never a deny of text it could not read.
 for (const command of KILLS) {
   checked++;
   const { decision, reason } = decisionFor(command);
-  if (decision !== 'ask' || !reason.startsWith(KILL_REASON)) {
-    failures.push(`should ask, got ${decision}: ${command}`);
-  }
+  const seen = _internals.isProcessKill(_internals.removeDataHeredocs(command));
+  const answer = decision === 'allow' || decision === 'ask'; // CMD=...; $CMD asks as a built command name
+  if (!seen || !answer) failures.push(`should be seen as a kill (ask or allow), got seen=${seen} ${decision}: ${command}`);
 }
 
 // The rule table still honours plain `pattern` rules: a deny rule before the kill

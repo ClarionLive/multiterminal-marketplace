@@ -225,7 +225,18 @@ const expect = (command, want, reasonStart = '') => {
 };
 
 for (const command of ALLOW) expect(command, 'allow');
-for (const command of KILLS) expect(command, 'ask', KILL);
+// Every KILLS case must be SEEN as a kill. Since ticket a7073e7c one the hook
+// cannot follow no longer asks unless it may hit MultiTerminal, claude or a
+// shared runtime, so the MultiTerminal copy may answer ask or allow; the
+// ClarionAssistant copy (no _internals) still asks.
+for (const command of KILLS) {
+  if (!hook._internals) { expect(command, 'ask', KILL); continue; }
+  checked++;
+  const { decision, reason } = decisionFor(command);
+  const seen = hook._internals.isPowerShellKill(command);
+  const answer = decision === 'allow' || (decision === 'ask' && reason.length > 0);
+  if (!seen || !answer) failures.push(`should be seen as a kill (ask or allow), got seen=${seen} ${decision}: ${JSON.stringify(command)}`);
+}
 for (const command of DENY) expect(command, 'deny');
 for (const [command, reason] of Object.entries(SHARED_ASKS)) expect(command, 'ask', reason);
 

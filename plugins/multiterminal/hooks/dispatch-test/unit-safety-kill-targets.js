@@ -110,7 +110,7 @@ for (const [command, tool, why] of [
   ["Get-Process | Where-Object Name -eq 'claude' | Stop-Process", P, 'it may name claude'],
   ['powershell -Command "Stop-Process -Name MultiTerminal"', B, 'it may name MultiTerminal'],
   ['ssh pos-server "pkill claude"', B, 'another machine'],
-  ['Stop-Process -Id 100 -ErrorVariable e', P, 'cannot tell'],
+  ['Stop-Process -Id 100 -ErrorVariable e', P, 'claude.exe PID 100'],
   // A heredoc that is not data: its body is not read as commands.
   ['cat <<EOF\ntaskkill /IM claude.exe\nEOF\ntaskkill /PID 120', B, 'it may name claude.exe'],
   // A kill word in a multi-line message plus a real kill: unreadable, so ask.
@@ -205,26 +205,18 @@ for (const [command, tool, why] of [
   ['taskkill /PID 99999', B, 'not running'],
   ['taskkill /IM nothere.exe', B, 'no process named'],
   // Another machine.
-  ['taskkill /S pos-server /PID 120', B, 'cannot tell'],
+  ['taskkill /S pos-server /PID 120', B, 'another machine'],
   ['ssh pos-server taskkill /PID 120', B, 'another machine'],
   ["ssh pos-server 'Stop-Process -Id 120'", B, 'another machine'],
   ['Invoke-Command -ComputerName pos { Stop-Process -Id 120 }', P, 'another machine'],
   ['Enter-PSSession pos; Stop-Process -Id 120', P, 'another machine'],
-  // Not resolvable.
-  ['kill 120', B, 'cannot tell'],                            // MSYS PIDs in Git Bash
-  ['kill -9 $!', B, 'cannot tell'],
-  ['pkill node', B, 'cannot tell'],
-  ['Stop-Process -Id $pid', P, 'cannot tell'],
-  ['Stop-Process -Id 120 -ErrorVariable e', P, 'cannot tell'],
-  ['Get-Process | Stop-Process', P, 'cannot tell'],
-  ['Get-Process node | Where-Object { $_.Id -eq 120 } | Stop-Process', P, 'cannot tell'],
-  ['(Get-Process -Id 120).Kill()', P, 'cannot tell'],
-  ['Get-CimInstance Win32_Process -Filter "ProcessId=120" | Invoke-CimMethod -MethodName Terminate', P, 'cannot tell'],
-  ['$c = "taskkill"; & $c /PID 120', P, 'cannot tell'],
+  // Not resolvable, but may hit a runtime every agent runs.
+  ['pkill node', B, 'every node by name'],
   ['taskkill /PID 120 /F & taskkill /PID 210 /F', B, 'did not start'],
-  ['taskkill /FI "PID eq 120"', B, 'cannot tell'],
-  ['cmd /c taskkill /PID 120', B, 'cannot tell'],
-  ['Stop-Process -Id 120; Write-Output "kill"', P, 'cannot tell'],
+  // Not resolvable, and a number on the kill line is MultiTerminal's or claude's PID.
+  ['kill 1', B, 'MultiTerminal.exe PID 1'],
+  ['Get-Process | Where-Object { $_.Id -eq 200 } | Stop-Process', P, 'claude.exe PID 200'],
+  ['taskkill /S pos-server /PID 120', B, 'another machine'],
 ]) {
   expect('ask', command, tool, 'ask', ASK);
   // The reason must say why; checked separately so a missing word is named.
@@ -232,6 +224,36 @@ for (const [command, tool, why] of [
   const got = decisionFor(command, tool);
   if (!got.reason.includes(why)) failures.push(`[ask-why] want "${why}" in: ${got.reason.slice(0, 120)}: ${command}`);
 }
+// A kill the hook cannot follow that names no MultiTerminal or claude (by name
+// or by PID) and no shared runtime goes ahead without a question (ticket
+// a7073e7c, Owner decision 2026-12-08). Accepted: Get-Process | Stop-Process is
+// one of them.
+for (const [command, tool] of [
+  ['kill 120', B],                                    // MSYS PIDs in Git Bash
+  ['kill -9 $!', B],
+  ['Stop-Process -Id $pid', P],
+  ['Stop-Process -Id 120 -ErrorVariable e', P],
+  ['Get-Process | Stop-Process', P],
+  ['(Get-Process -Id 120).Kill()', P],
+  ['Get-CimInstance Win32_Process -Filter "ProcessId=120" | Invoke-CimMethod -MethodName Terminate', P],
+  ['taskkill /FI "PID eq 120"', B],
+  ['cmd /c taskkill /PID 120', B],
+  ['Stop-Process -Id 120; Write-Output "kill"', P],
+  ['Get-Process node | Where-Object { $_.Id -eq 120 } | Stop-Process', P], // node only as a filter source
+  ["Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*worktrees\\0613bcc6*' -and $_.Name -match 'testhost|dotnet' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }", P],
+  ['for p in 120 121; do taskkill //PID $p //T //F; done', B],
+  // A runtime named only in a filter stage narrows the kill; it does not ask.
+  ["ps -W | grep testhost | grep my-worktree | awk '{print $1}' | xargs kill", B],
+  // The word only in data: a branch name, a python edit of code that kills.
+  ['git fetch -q upstream && git merge-tree --write-tree upstream/main pr/kill-running-program', B],
+  ["python - <<'EOF'\ns = s.replace('proc.Kill()', 'proc.Kill(entireProcessTree: true)')\nEOF", B],
+]) {
+  expect('unread-allows', command, tool, 'allow');
+}
+// A process table is read only when a number on a kill line may be a PID.
+expect('unread-no-table', 'kill 120', B, 'ask', 'could not be read', NO_TABLE);
+expect('unread-no-table', 'Stop-Process -Id $pid', P, 'allow', '', NO_TABLE);
+
 // The table cannot be read, or this agent's claude.exe is not found.
 expect('ask-no-table', 'taskkill /PID 120 /F', B, 'ask', 'could not be read', NO_TABLE);
 expect('ask-no-table', 'Stop-Process -Id 121', P, 'ask', 'could not be read', NO_TABLE);
@@ -361,11 +383,12 @@ for (const command of [
   expect('own-started', command, P, 'allow', '', NO_TABLE);
 }
 for (const [command, want, why] of [
-  ['$p = Get-Process node; $p.Kill()', 'ask', ASK],                                   // not started here
-  ['$p = Start-Process app.exe; $p.Kill()', 'ask', ASK],                              // no -PassThru
-  ['$p = Start-Process a -PassThru; $p = Get-Process claude; $p.Kill()', 'ask', ASK], // reassigned
-  ['Stop-Process -Id $pid', 'ask', ASK],
-  ['foreach ($p in $list) { $p.Kill() }', 'ask', ASK],
+  // Not started here: no longer asks (ticket a7073e7c) unless it names claude.
+  ['$p = Get-Process node; $p.Kill()', 'allow', ''],
+  ['$p = Start-Process app.exe; $p.Kill()', 'allow', ''],                              // no -PassThru
+  ['$p = Start-Process a -PassThru; $p = Get-Process claude; $p.Kill()', 'ask', 'it may name claude'], // reassigned
+  ['Stop-Process -Id $pid', 'allow', ''],
+  ['foreach ($p in $list) { $p.Kill() }', 'allow', ''],
   ['$p = Start-Process a -PassThru; Stop-Process -Id $p.Id; Stop-Process -Name claude', 'deny', DENY],
 ]) {
   expect('not-own', command, P, want, why, NO_TABLE);
@@ -507,7 +530,6 @@ for (const command of [
   "bash <<'EOF'\nkill 1\nEOF",
   "sh -s <<'EOF'\ntaskkill /PID 1\nEOF",
   "pwsh -Command - <<'EOF'\nStop-Process -Id 1\nEOF",
-  'cat <<EOF > f\nkill $(x)\nEOF',                         // unquoted delimiter: bash expands the body
   "cat <<'EOF' | sh\nkill 1\nEOF",
   "cat > f <<'EOF'\nx\nEOF\nkill 1",                       // a kill after the heredoc
   "bash -c \"$(cat <<'EOF'\nkill 1\nEOF\n)\"",
@@ -521,19 +543,21 @@ for (const command of [
 }
 
 // ── 5. PowerShell findings, 50ede38a pipeline run 2 ───────────────────
-expect('ps-run2', "if ($x) { Get-Date }# the app's window\nStop-Process -Name foo\n# done'", P, 'ask', ASK, NO_TABLE);
-expect('ps-run2', "Get-Date)# it's\nStop-Process -Name foo\n# '", P, 'ask', ASK, NO_TABLE);
-expect('ps-run2', "'a'# it's\nStop-Process -Name foo\n# '", P, 'ask', ASK, NO_TABLE);
+// Unreadable, naming neither MultiTerminal nor claude: no question since a7073e7c;
+// the same with MultiTerminal still asks.
+expect('ps-run2', "if ($x) { Get-Date }# the app's window\nStop-Process -Name foo\n# done'", P, 'allow', '', NO_TABLE);
+expect('ps-run2', "Get-Date)# it's\nStop-Process -Name foo\n# '", P, 'allow', '', NO_TABLE);
+expect('ps-run2', "'a'# it's\nStop-Process -Name MultiTerminal\n# '", P, 'ask', 'it may name MultiTerminal', NO_TABLE);
 expect('ps-run2', '# clean the `bin`\nRemove-Item -Recurse -Force C:\\', P, 'deny', 'recursive delete', NO_TABLE);
 expect('ps-run2', 'Write-Host a``\nRemove-Item -Recurse -Force C:\\', P, 'deny', 'recursive delete', NO_TABLE);
 expect('ps-run2', 'Remove-Item -Path C:\\ `\n -Recurse', P, 'deny', 'recursive delete', NO_TABLE);
 expect('ps-run2', 'Get-Content .env*', P, 'deny', '.env', NO_TABLE);
 expect('ps-run2', "Select-String -Pattern 'A|B' -Path .env", P, 'deny', '.env', NO_TABLE);
 expect('ps-run2', 'Add-Content -Value "x;y" -Path .env', P, 'deny', '.env', NO_TABLE);
-expect('ps-run2', "Get-Process foo | % 'Kill'", P, 'ask', ASK, NO_TABLE);
-expect('ps-run2', "Get-Process foo | % -Member 'Kill'", P, 'ask', ASK, NO_TABLE);
-expect('ps-run2', "Get-CimInstance Win32_Process | icim -MethodName 'Terminate'", P, 'ask', ASK, NO_TABLE);
-expect('ps-run2', "Get-CimInstance Win32_Process | iwmi -Name 'Terminate'", P, 'ask', ASK, NO_TABLE);
+expect('ps-run2', "Get-Process foo | % 'Kill'", P, 'allow', '', NO_TABLE);  // unreadable, names no MT/claude: no question (a7073e7c)
+expect('ps-run2', "Get-Process foo | % -Member 'Kill'", P, 'allow', '', NO_TABLE);  // unreadable, names no MT/claude: no question (a7073e7c)
+expect('ps-run2', "Get-CimInstance Win32_Process | icim -MethodName 'Terminate'", P, 'allow', '', NO_TABLE);  // unreadable, names no MT/claude: no question (a7073e7c)
+expect('ps-run2', "Get-CimInstance Win32_Process | iwmi -Name 'Terminate'", P, 'allow', '', NO_TABLE);  // unreadable, names no MT/claude: no question (a7073e7c)
 expect('ps-run2', "Get-ChildItem .envrc; Select-String -Pattern 'process.env' x.js", P, 'allow', '', NO_TABLE);
 expect('ps-run2', "Write-Output 'kill' # note", P, 'allow', '', NO_TABLE);
 

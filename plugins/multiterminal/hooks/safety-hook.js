@@ -966,11 +966,15 @@ const SYSTEM_PROCESS_NAMES = new Set([
   'smss', 'csrss', 'wininit', 'winlogon', 'services', 'lsass', 'lsaiso', 'svchost', 'explorer', 'dwm',
   'fontdrvhost',
 ]);
-const REMOTE_KILL = /\b(?:ssh|Invoke-Command|icm|Enter-PSSession|New-PSSession|psexec|paexec|winrs)\b|\s-(?:ComputerName|CimSession|cn)\b/i;
-// 3 s: well inside the ClarionAssistant copy's 10 s hook timeout, past which
-// Claude Code drops the hook's answer and the call goes ahead unchecked. A
-// slower read asks.
-const PROCESS_TABLE_TIMEOUT_MS = 3000;
+const REMOTE_KILL = /\b(?:ssh|Invoke-Command|icm|Enter-PSSession|New-PSSession|psexec|paexec|winrs)\b|\s-(?:ComputerName|CimSession|cn)\b|\btaskkill\b[^\n;&|]*\s(?:\/\/?|-)S\s/i;
+// 8 s (ticket a7073e7c; was 3 s). Measured on the Owner's PC with ~1,700
+// processes: 4.6-6.4 s when the reader compiled its C# on every call, so the 3 s
+// limit made almost every readable kill ask "the process table could not be
+// read". The compiled reader is now cached (PROCESS_TABLE_SCRIPT), which brings
+// a read to about 2 s, and 8 s leaves room under load. MultiTerminal's PreToolUse
+// dispatcher allows 130 s. The ClarionAssistant copy has its own 10 s hook
+// timeout and keeps its own value. A slower read still asks.
+const PROCESS_TABLE_TIMEOUT_MS = 8000;
 const KILL_DENY_REASON =
   'Blocked: this command would end MultiTerminal or a Claude Code session (%s). Agents are never allowed to ' +
   'do that and the Owner will not approve it. Stop your own work another way: end your own background ' +
@@ -1297,30 +1301,51 @@ function readKillTargets(command, shell) {
 // For a command the reader cannot follow: a protected name among the words
 // of its kill pipelines (not the first word of a stage, which is the program),
 // and the plain numbers there, which may be PIDs.
+// Numbers in a kill line that are not PIDs: $1 (a shell or awk field) and the
+// digits of a redirection (2>&1, 2>/dev/null, >&2).
+const withoutPseudoNumbers = (text) => text.replace(/\$\d+|\d*>>?&?\d*|&\d+/g, ' ');
+
 function looseKillWords(command, shell) {
   const namesKill = shell === 'bash' ? (s) => KILL_WORD.test(s) : namesPowerShellKill;
-  const pipelines = splitStages(command, shell) || [[command]];
+  const pipelines = splitStages(command, shell) || command.split(/\r?\n/).map((line) => [line]);
   const names = [];
+  const shared = [];
   const pids = [];
   for (const stages of pipelines) {
     if (!stages.some(namesKill)) continue;
     for (const stage of stages) {
-      const words = stage.split(/[\s,'"=();{}|&<>`]+/).filter(Boolean).slice(1);
+      const words = withoutPseudoNumbers(stage).split(/[\s,'"=();{}|&<>`]+/).filter(Boolean).slice(1);
+      const killStage = namesKill(stage);
       for (const word of words) {
         const last = word.slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1);
         if (/^\d+$/.test(word)) pids.push(Number(word));
         else if (/^[\w.*?-]+$/.test(last) && deniedName(last)) names.push(last);
+        else if (killStage && SHARED_RUNTIME_NAMES.includes(last.toLowerCase().replace(/\.exe$/, ''))) shared.push(last);
       }
     }
   }
-  return { names, pids, tree: /(?:^|\s)(?:\/\/?|-)T(?=\s|$)/i.test(command) };
+  // MultiTerminal or claude named, or a number, anywhere on a line that holds a
+  // kill counts, not only in the kill's own pipeline (which splitStages may not
+  // give): $p = Get-Process claude; $p.Kill(), Get-Process | Where-Object {
+  // $_.Id -eq 100 } | Stop-Process.
+  for (const line of command.split(/\r?\n/)) {
+    // Only a line that could hold a PID or a protected name is split into words.
+    if (!/\d|multiterminal|claude|[*?]/i.test(line) || !namesKill(line)) continue;
+    for (const word of withoutPseudoNumbers(line).split(/[\s,'"=();{}|&<>`$]+/).filter(Boolean)) {
+      const last = word.slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1);
+      if (/^\d+$/.test(word)) { if (!pids.includes(Number(word))) pids.push(Number(word)); }
+      // deniedName builds a matcher per call: only words that could match get one.
+      else if (/[*?]|multiterminal|claude/i.test(last) && /^[\w.*?-]+$/.test(last) && deniedName(last) && !names.includes(last)) names.push(last);
+    }
+  }
+  return { names, shared, pids, tree: /(?:^|\s)(?:\/\/?|-)T(?=\s|$)/i.test(command) };
 }
 
 // ── The process table ──
 // pid -> { pid, ppid, created (FILETIME as BigInt, 0n when unreadable), name }.
 const PROCESS_TABLE_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
+$src = @'
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -1349,6 +1374,25 @@ public static class MtSafetyProcessTable {
   }
 }
 '@
+# Compiling the C# above takes seconds, so it is compiled once into a DLL named
+# by the hash of the source (a changed source gets a new file) and loaded from
+# there afterwards. Any failure falls back to compiling in memory.
+$loaded = $false
+try {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $hash = -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($src))[0..7] | ForEach-Object { $_.ToString('x2') })
+  $dir = Join-Path $env:LOCALAPPDATA 'multiterminal\safety-hook'
+  $dll = Join-Path $dir "process-table-$hash.dll"
+  if (-not (Test-Path -LiteralPath $dll)) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $tmp = "$dll.$PID.tmp"
+    Add-Type -TypeDefinition $src -OutputAssembly $tmp -OutputType Library
+    try { Move-Item -LiteralPath $tmp -Destination $dll -ErrorAction Stop } catch { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+  }
+  Add-Type -Path $dll
+  $loaded = $true
+} catch { }
+if (-not $loaded) { Add-Type -TypeDefinition $src }
 [Console]::Out.Write([MtSafetyProcessTable]::Dump())
 `;
 
@@ -1482,7 +1526,31 @@ function decideKillUnchecked(command, shell, ctx) {
     if (loose.names.length) {
       return killAsk(`it may name ${listSome(loose.names)}, and the hook cannot read it fully`);
     }
-    return killAsk('the hook cannot tell which processes it would end');
+    // Ticket a7073e7c (Owner decision 2026-12-08): a kill the hook cannot
+    // follow used to ask "the hook cannot tell which processes it would end".
+    // It was the commonest question agents stopped on, the Owner always said
+    // yes, and in a week of transcripts none of them would have ended
+    // MultiTerminal or claude. It now goes ahead, except that it still asks
+    // when a number on a kill line is the PID of MultiTerminal or claude, or
+    // the kill itself names a runtime every agent runs (pkill node). Accepted:
+    // a broad kill that names neither (Get-Process | Stop-Process) is no
+    // longer stopped here.
+    // By name, a runtime every agent runs (pkill node, taskkill /IM testhost.exe)
+    // would also end other agents' servers and test runs. Only a name in the
+    // kill's own stage counts: one in a filter before it (Where-Object Name
+    // -match 'dotnet' -and CommandLine -like '*my-worktree*') narrows the kill.
+    if (loose.shared.length) {
+      return killAsk(`it may end every ${listSome([...new Set(loose.shared)])} by name, a runtime other agents and tools also run; end your own by PID instead`);
+    }
+    if (loose.pids.length) {
+      const table = tableFor(ctx);
+      if (!table) return killAsk('it may name a PID, and the process table could not be read');
+      const risky = loose.pids.filter((pid) => table.has(pid) && DENY_PROCESS_NAMES.has(baseProcessName(table.get(pid).name)));
+      if (risky.length) {
+        return killAsk(`it may end ${listSome(risky.map((pid) => describe(table, pid)))}, and the hook cannot read it fully`);
+      }
+    }
+    return null;
   }
   // A process this same command started is its own (see psOwnStartedVars).
   const targets = readTargets.filter((t) => !t.own);
@@ -2082,7 +2150,7 @@ function run(hookData, opts) {
 // _internals: for the unit tests only.
 module.exports = {
   run,
-  _internals: { decideKill, readKillTargets, removeDataHeredocs, readProcessTable, parseProcessTable, findAgentClaude, descendsFrom },
+  _internals: { decideKill, readKillTargets, looseKillWords, isProcessKill, isPowerShellKill, removeDataHeredocs, readProcessTable, parseProcessTable, findAgentClaude, descendsFrom },
 };
 
 // ── CLI shim (standalone invocation — preserves exact prior behavior) ─
