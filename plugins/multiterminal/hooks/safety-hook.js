@@ -1298,47 +1298,86 @@ function readKillTargets(command, shell) {
   return targets.length ? targets : null;
 }
 
-// For a command the reader cannot follow: a protected name among the words
-// of its kill pipelines (not the first word of a stage, which is the program),
-// and the plain numbers there, which may be PIDs.
-// Numbers in a kill line that are not PIDs: $1 (a shell or awk field) and the
-// digits of a redirection (2>&1, 2>/dev/null, >&2).
-const withoutPseudoNumbers = (text) => text.replace(/\$\d+|\d*>>?&?\d*|&\d+/g, ' ');
+// For a command the reader cannot follow (ticket a7073e7c, security review):
+// what it may hit. `names`: MultiTerminal or claude named ANYWHERE in the
+// command outside a heredoc body (a name on one line and the kill on the next,
+// $c = Get-Process claude; $c | Stop-Process), in any spelling a filter uses
+// (%claude%, -Name:claude, '^claude$', Multi%), and inside a heredoc body only
+// on a line that holds the kill. Path parts are not names, so cd .../MultiTerminal
+// is not one. `shared`: a runtime every agent runs, named by the kill itself
+// (pkill node) or by a selector of the processes it ends (pgrep node,
+// Get-Process dotnet, /IM node.exe) unless the command narrows them by command
+// line or path. `pids`: numbers on a kill line or in a kill pipeline.
+// Numbers that are not PIDs: $1 (a shell or awk field), %1 (a bash job) and the one-digit file
+// descriptor of a redirection (2>&1, 2>/dev/null, >&2); a PID glued to a
+// redirection (4242>nul) is kept. Bounded, so a long run of digits stays linear.
+const withoutPseudoNumbers = (text) => text.replace(/[$%]\d+|(^|\s)\d?>>?&?\d?/g, '$1 ');
+const LOOSE_SPLIT = /[\s,'"=();{}|&<>`$:%^[\]]+/;
+const PROTECTED_WORD = /claud|multiterm|^multi$/i;
+const SHARED_SELECTOR = /\b(?:pgrep|pidof|pkill|killall|Get-Process|gps|tasklist|taskkill)\b[^|;\n]*?(?:^|[\s'":=])(node|dotnet|python3?|py|pwsh|powershell|cmd|bash|sh|git|conhost|java|msbuild|testhost|vstest\.console)(?:\.exe)?(?=$|[\s'",;|)`])/i;
+const SHARED_IN_FILTER = /\b(?:Name|IMAGENAME)\b[^|;\n]{0,40}?['"\s%](node|dotnet|python3?|pwsh|powershell|cmd|bash|git|conhost|java|msbuild|testhost|vstest\.console)(?:\.exe)?['"\s%]/i;
+const NARROWED = /CommandLine|ExecutablePath|\.Path\b|\bgrep\b|\bfindstr\b|Select-String/i;
+
+// The command with every heredoc body blanked: what an interpreter is fed is
+// read line by line below, not as one command.
+function withoutHeredocBodies(command) {
+  const lines = command.split(/\r?\n/);
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    out.push(lines[i]);
+    const m = /<<-?\s*(['"]?)([\w.-]+)\1/.exec(lines[i]);
+    if (!m) continue;
+    let end = i + 1;
+    while (end < lines.length && lines[end].replace(/^\t+/, '').replace(/\r$/, '') !== m[2]) end++;
+    i = end;
+  }
+  return out.join('\n');
+}
 
 function looseKillWords(command, shell) {
   const namesKill = shell === 'bash' ? (s) => KILL_WORD.test(s) : namesPowerShellKill;
+  const names = new Set();
+  const shared = new Set();
+  const pids = new Set();
+  const addName = (word) => {
+    if (/[\\/]/.test(word) || !PROTECTED_WORD.test(word)) return;
+    names.add(word);
+  };
+  const addNumber = (word) => { if (/^\d{1,10}$/.test(word)) pids.add(Number(word)); };
+
+  // 1. The kill pipelines: numbers, and a runtime named by the kill itself.
   const pipelines = splitStages(command, shell) || command.split(/\r?\n/).map((line) => [line]);
-  const names = [];
-  const shared = [];
-  const pids = [];
   for (const stages of pipelines) {
     if (!stages.some(namesKill)) continue;
     for (const stage of stages) {
-      const words = withoutPseudoNumbers(stage).split(/[\s,'"=();{}|&<>`]+/).filter(Boolean).slice(1);
       const killStage = namesKill(stage);
-      for (const word of words) {
+      for (const word of withoutPseudoNumbers(stage).split(LOOSE_SPLIT).filter(Boolean).slice(1)) {
+        addNumber(word);
         const last = word.slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1);
-        if (/^\d+$/.test(word)) pids.push(Number(word));
-        else if (/^[\w.*?-]+$/.test(last) && deniedName(last)) names.push(last);
-        else if (killStage && SHARED_RUNTIME_NAMES.includes(last.toLowerCase().replace(/\.exe$/, ''))) shared.push(last);
+        if (killStage && SHARED_RUNTIME_NAMES.includes(last.toLowerCase().replace(/\.exe$/, ''))) shared.add(last);
       }
     }
   }
-  // MultiTerminal or claude named, or a number, anywhere on a line that holds a
-  // kill counts, not only in the kill's own pipeline (which splitStages may not
-  // give): $p = Get-Process claude; $p.Kill(), Get-Process | Where-Object {
-  // $_.Id -eq 100 } | Stop-Process.
+  // 2. Every line that holds a kill, heredoc bodies included: numbers and names.
   for (const line of command.split(/\r?\n/)) {
-    // Only a line that could hold a PID or a protected name is split into words.
-    if (!/\d|multiterminal|claude|[*?]/i.test(line) || !namesKill(line)) continue;
-    for (const word of withoutPseudoNumbers(line).split(/[\s,'"=();{}|&<>`$]+/).filter(Boolean)) {
-      const last = word.slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1);
-      if (/^\d+$/.test(word)) { if (!pids.includes(Number(word))) pids.push(Number(word)); }
-      // deniedName builds a matcher per call: only words that could match get one.
-      else if (/[*?]|multiterminal|claude/i.test(last) && /^[\w.*?-]+$/.test(last) && deniedName(last) && !names.includes(last)) names.push(last);
+    if (!/\d|claud|multi/i.test(line) || !namesKill(line)) continue;
+    for (const word of withoutPseudoNumbers(line).split(LOOSE_SPLIT).filter(Boolean)) {
+      addNumber(word);
+      addName(word);
     }
   }
-  return { names, shared, pids, tree: /(?:^|\s)(?:\/\/?|-)T(?=\s|$)/i.test(command) };
+  // 3. Outside heredoc bodies, the whole command: names, and selectors of a runtime.
+  const outer = withoutHeredocBodies(command);
+  if (/claud|multi/i.test(outer)) {
+    for (const word of outer.split(LOOSE_SPLIT).filter(Boolean)) addName(word);
+  }
+  if (!NARROWED.test(outer)) {
+    for (const line of outer.split(/\r?\n/)) {
+      const m = SHARED_SELECTOR.exec(line) || SHARED_IN_FILTER.exec(line);
+      if (m) shared.add(m[1]);
+    }
+  }
+  return { names: [...names], shared: [...shared], pids: [...pids], tree: /(?:^|\s)(?:\/\/?|-)T(?=\s|$)/i.test(command) };
 }
 
 // ── The process table ──
@@ -1389,8 +1428,7 @@ try {
     Add-Type -TypeDefinition $src -OutputAssembly $tmp -OutputType Library
     try { Move-Item -LiteralPath $tmp -Destination $dll -ErrorAction Stop } catch { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
   }
-  Add-Type -Path $dll
-  $loaded = $true
+  try { Add-Type -Path $dll; $loaded = $true } catch { Remove-Item -LiteralPath $dll -ErrorAction SilentlyContinue }
 } catch { }
 if (-not $loaded) { Add-Type -TypeDefinition $src }
 [Console]::Out.Write([MtSafetyProcessTable]::Dump())
@@ -1545,7 +1583,10 @@ function decideKillUnchecked(command, shell, ctx) {
     if (loose.pids.length) {
       const table = tableFor(ctx);
       if (!table) return killAsk('it may name a PID, and the process table could not be read');
-      const risky = loose.pids.filter((pid) => table.has(pid) && DENY_PROCESS_NAMES.has(baseProcessName(table.get(pid).name)));
+      // With /T, everything below the PID too (security review M2).
+      const reach = (pid) => (loose.tree ? processTree(table, pid) : [pid]);
+      const risky = [...new Set(loose.pids.filter((pid) => table.has(pid)).flatMap(reach))]
+        .filter((pid) => table.has(pid) && DENY_PROCESS_NAMES.has(baseProcessName(table.get(pid).name)));
       if (risky.length) {
         return killAsk(`it may end ${listSome(risky.map((pid) => describe(table, pid)))}, and the hook cannot read it fully`);
       }

@@ -239,7 +239,6 @@ for (const [command, tool] of [
   ['taskkill /FI "PID eq 120"', B],
   ['cmd /c taskkill /PID 120', B],
   ['Stop-Process -Id 120; Write-Output "kill"', P],
-  ['Get-Process node | Where-Object { $_.Id -eq 120 } | Stop-Process', P], // node only as a filter source
   ["Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*worktrees\\0613bcc6*' -and $_.Name -match 'testhost|dotnet' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }", P],
   ['for p in 120 121; do taskkill //PID $p //T //F; done', B],
   // A runtime named only in a filter stage narrows the kill; it does not ask.
@@ -250,6 +249,49 @@ for (const [command, tool] of [
 ]) {
   expect('unread-allows', command, tool, 'allow');
 }
+// Security review of a7073e7c: shapes the unreadable path must still ask about.
+for (const [command, tool, why] of [
+  // The name on one line, the kill on the next.
+  ['$c = Get-Process claude\n$c | Stop-Process', P, 'it may name claude'],
+  ['$mt = Get-Process MultiTerminal\nif ($mt) { $mt.Kill() }', P, 'it may name MultiTerminal'],
+  ["pid=$(tasklist | grep -i claude | awk '{print $2}')\ntaskkill /F /PID $pid", B, 'it may name claude'],
+  // Names in filter spellings.
+  ['Get-CimInstance Win32_Process -Filter "Name LIKE \'%claude%\'" | Invoke-CimMethod -MethodName Terminate', P, 'it may name claude'],
+  ['wmic process where "name like \'Multi%\'" call terminate', P, 'it may name Multi'],
+  ['Get-Process -Name:claude | Where-Object { $_.Id -ne $PID } | Stop-Process', P, 'it may name claude'],
+  ["Get-Process | Where-Object { $_.Name -match '^claude$' } | Stop-Process", P, 'it may name claude'],
+  // A shared runtime chosen by a selector, not by the kill itself.
+  ['Get-Process node,dotnet | Where-Object { $_.Id -ne $PID } | Stop-Process', P, 'every node'],
+  ['Get-Process dotnet | ForEach-Object { $_.Kill() }', P, 'every dotnet'],
+  ['for p in $(pgrep node); do kill $p; done', B, 'every node'],
+  ['pgrep node | xargs kill', B, 'every node'],
+  ['Get-Process node | Where-Object { $_.Id -eq 120 } | Stop-Process', P, 'every node'],
+  // /T reaches claude below the PID; PID spellings.
+  ['taskkill /F /T /PID 50 /FI "STATUS eq RUNNING"', B, 'claude.exe PID 100'],
+  ['Stop-Process -Id:200 -Bogus', P, 'claude.exe PID 200'],
+  ['kill -9 200>/dev/null; kill %1', B, 'claude.exe PID 200'],
+]) {
+  expect('review-asks', command, tool, 'ask', why);
+}
+// ...and what must stay quiet: a path is not a name, a heredoc line without the
+// kill is not read for names, %1 is a job and 2>&1 a redirection.
+for (const [command, tool] of [
+  ['cd H:/DevLaptop/ClarionPowerShell/MultiTerminal && git merge-tree x pr/kill-running-program', B],
+  ["cd H:/MT/MultiTerminal && python - <<'EOF'\ns = s.replace('proc.Kill()', 'proc.Kill(true)')\n# for Claude panes\nEOF", B],
+  ['kill %1', B],
+  // A selector narrowed by command line or path is not every instance.
+  ["Get-Process dotnet | Where-Object { $_.Path -like '*my-worktree*' } | Stop-Process", P],
+  ['for p in 120 121; do taskkill //PID $p //T //F 2>&1 | tail -1; done', B],
+]) {
+  expect('review-quiet', command, tool, 'allow');
+}
+{
+  const started = Date.now();
+  decisionFor('kill ' + Array.from({ length: 50000 }, (_, i) => i + 200000).join(' '), B);
+  checked++;
+  if (Date.now() - started > 3000) failures.push(`[review-time] 50,000 PIDs took ${Date.now() - started} ms`);
+}
+
 // A process table is read only when a number on a kill line may be a PID.
 expect('unread-no-table', 'kill 120', B, 'ask', 'could not be read', NO_TABLE);
 expect('unread-no-table', 'Stop-Process -Id $pid', P, 'allow', '', NO_TABLE);
@@ -384,7 +426,7 @@ for (const command of [
 }
 for (const [command, want, why] of [
   // Not started here: no longer asks (ticket a7073e7c) unless it names claude.
-  ['$p = Get-Process node; $p.Kill()', 'allow', ''],
+  ['$p = Get-Process node; $p.Kill()', 'ask', 'every node'],                          // selects every node
   ['$p = Start-Process app.exe; $p.Kill()', 'allow', ''],                              // no -PassThru
   ['$p = Start-Process a -PassThru; $p = Get-Process claude; $p.Kill()', 'ask', 'it may name claude'], // reassigned
   ['Stop-Process -Id $pid', 'allow', ''],
