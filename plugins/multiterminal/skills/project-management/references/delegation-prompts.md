@@ -6,19 +6,6 @@ These templates are used by the PM to spawn coding and review agents. Fill in al
 
 ## Shared Blocks
 
-### L0 Self-Check
-
-Include this in ALL agent prompts (coding, review, specialist):
-
-```
-L0 SELF-CHECK (before delivering ANY output or making ANY code change):
-Silently ask yourself these 3 questions:
-1. What assumption haven't I verified against the actual code?
-2. What's the strongest argument that my approach is wrong?
-3. What would a senior developer challenge about this?
-If any answer reveals a real concern, address it before proceeding.
-```
-
 ### Shutdown Protocol
 
 Include this in ALL team agent prompts (coding, review — not fire-and-forget subagents):
@@ -91,6 +78,7 @@ INSTRUCTIONS:
 2. After ALL items are coded, run cleanup and verification:
    a. Run /simplify — invoke the Skill tool with skill: "simplify" to review your changes
    b. Build the project — mcp__windows-build-runner__build_project(projectPath="[PROJECT_PATH]")
+      (if that tool isn't available, run the project's build command with Bash or PowerShell).
       If build has errors, fix them. Warnings are acceptable if they pre-existed.
    c. Move each item to "testing" using the COMPLETION REPORT FORMAT (see below).
       Every item MUST have a structured completion report — not vague notes.
@@ -103,8 +91,6 @@ RULES:
 - Do NOT mark items as "done" — only the PM/tester does that
 - Message the team lead immediately if blocked
 - If a Code Review agent messages you with feedback, fix the issues and update your checklist notes
-
-[L0 SELF-CHECK block]
 
 [SHUTDOWN PROTOCOL block]
 
@@ -155,6 +141,7 @@ REVIEW INSTRUCTIONS:
    - Re-review the fixed code
 5. When ALL items pass review, build the project:
    - mcp__windows-build-runner__build_project(projectPath="[PROJECT_PATH]")
+     (if that tool isn't available, run the project's build command with Bash or PowerShell)
    - If build fails, message the coding agent(s) with the error
    - Wait for fix, then rebuild
 6. When review passes AND build succeeds:
@@ -168,8 +155,6 @@ RULES:
 - Be specific in feedback: file path, line number, what's wrong, suggested fix
 - If a coding agent is idle, message them to wake them up with feedback
 - Pre-existing warnings are acceptable; new warnings should be flagged
-
-[L0 SELF-CHECK block]
 
 [SHUTDOWN PROTOCOL block]
 

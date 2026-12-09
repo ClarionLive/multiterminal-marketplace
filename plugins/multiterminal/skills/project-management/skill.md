@@ -363,7 +363,6 @@ Write continuation notes:
 **See `references/delegation-prompts.md`** for full templates:
 - Coding Agent Prompt
 - Code Review Agent Prompt
-- L0 Self-Check (shared block)
 - Shutdown Protocol (shared block)
 - Worktree Isolation Instructions (shared block — include when using `isolation: "worktree"`)
 - Structured Completion Report (shared block — always include for coding agents)
@@ -462,7 +461,7 @@ For each blocking failure from the pipeline:
    3. Verify the fix doesn't break anything
    4. Report what you changed
 
-   Build the project after all fixes: mcp__windows-build-runner__build_project(projectPath='[path]')"
+   Build the project after all fixes: mcp__windows-build-runner__build_project(projectPath='[path]'), or the project's build command via Bash or PowerShell if that tool isn't available."
    )
    ```
 
