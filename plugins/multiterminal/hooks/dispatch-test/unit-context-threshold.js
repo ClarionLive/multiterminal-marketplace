@@ -58,8 +58,9 @@ function call(fs, envOverride = {}) {
   const r = call(fs);
   ok(r.exitCode === 0, 'band-80 exit 0');
   ok(r.stdout && r.stdout.includes('🟠') && r.stdout.includes('85%'), 'band-80 emits 🟠 nudge with pct');
-  ok(r.stdout.includes('compact_my_context') && r.stdout.includes('clear_my_context'),
-    'band-80 offers BOTH compact and clear (agent chooses)');
+  ok(r.stdout.includes('compact_my_context') && !r.stdout.includes('clear_my_context'),
+    'band-80 says compact and never offers clear_my_context');
+  ok(/Owner/.test(r.stdout), 'band-80 mentions the Owner');
   const marker = JSON.parse(fs._store.get(markerPath));
   ok(marker.band === 80, 'band-80 marker persisted at 80');
 }
@@ -82,8 +83,9 @@ function call(fs, envOverride = {}) {
   });
   const r = call(fs);
   ok(r.stdout && r.stdout.includes('🔴') && r.stdout.includes('92%'), 'escalation emits 🔴 at 90 band');
-  ok(r.stdout.includes('compact_my_context') && r.stdout.includes('clear_my_context'),
-    'band-90 offers BOTH compact and clear (agent chooses)');
+  ok(r.stdout.includes('compact_my_context') && !r.stdout.includes('clear_my_context'),
+    'band-90 says compact and never offers clear_my_context');
+  ok(/Owner/.test(r.stdout), 'band-90 mentions the Owner');
   ok(JSON.parse(fs._store.get(markerPath)).band === 90, 'escalation marker bumped to 90');
 }
 
@@ -133,13 +135,14 @@ function call(fs, envOverride = {}) {
   ok(r.stdout && r.stdout.includes('🔴'), 'readdir fallback resolves file → 🔴 at 91%');
 }
 
-// ── 10. 🟡 band (lowest) also offers BOTH compact and clear ──
+// ── 10. 🟡 band (lowest) also says compact only ──
 {
   const fs = memFs({ [statusPath]: statusFile(72) });
   const r = call(fs);
   ok(r.stdout && r.stdout.includes('🟡') && r.stdout.includes('72%'), 'band-70 emits 🟡 nudge with pct');
-  ok(r.stdout.includes('compact_my_context') && r.stdout.includes('clear_my_context'),
-    'band-70 offers BOTH compact and clear (agent chooses)');
+  ok(r.stdout.includes('compact_my_context') && !r.stdout.includes('clear_my_context'),
+    'band-70 says compact and never offers clear_my_context');
+  ok(/Owner/.test(r.stdout), 'band-70 mentions the Owner');
 }
 
 console.log(`context-threshold run() unit: PASS (${passed} assertions)`);
