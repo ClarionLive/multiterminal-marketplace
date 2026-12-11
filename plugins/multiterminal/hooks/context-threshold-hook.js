@@ -2,13 +2,13 @@
 /**
  * context-threshold-hook.js
  *
- * Claude Code hook that nudges an agent to wrap up and self-clear when its
+ * Claude Code hook that nudges an agent to wrap up and self-compact when its
  * context window crosses a threshold. Designed for PostToolUse and
  * UserPromptSubmit hooks — emits the nudge as plain stdout (which Claude Code
  * surfaces as additional context), so it is ADVISORY and NON-blocking: the
- * agent notices at a natural boundary and decides when to clear. It never
- * forces a turn (no decision:"block") and never clears on the agent's behalf
- * (that's the clear_my_context MCP tool, called deliberately by the agent).
+ * agent notices at a natural boundary and decides when to compact. It never
+ * forces a turn (no decision:"block") and never compacts on the agent's behalf
+ * (that's the compact_my_context MCP tool, called deliberately by the agent).
  *
  * Source of truth for context %: the per-terminal statusline file
  * %TEMP%/mt-statusline-{name}-{docId}.json written by scripts/statusline.js
@@ -139,31 +139,34 @@ function run(hookData, opts = {}) {
   }
 
   const pctStr = Math.round(pct);
-  // Every band leaves the compact-vs-clear CHOICE to the agent (it knows whether
-  // it's mid-task or at a boundary; the hook doesn't). Rule of thumb, same in
-  // every band: compact_my_context = mid-task, preserve a summary and keep going;
-  // clear_my_context (acknowledge:true) = task boundary, full reset + SessionStart
-  // rebuild. Continuation-notes-first regardless (the auto-summary is lossy).
+  // Every band says COMPACT, never clear (Owner decision, 2026-12-09). A compact
+  // keeps a summary of the conversation, the Owner's messages and open questions
+  // included; a clear keeps only what the agent wrote down, and at 90% full the
+  // agent is most likely to have forgotten something. A PM that cleared on a 90%
+  // nudge right after closing a ticket lost the Owner's unanswered question. So
+  // the nudge never offers clear; clearing stays available when the Owner asks
+  // for it, or for a helper starting an unrelated job (agent-rules.md, Context).
+  // Answering the Owner comes first in every band: a reclaim is never the turn's
+  // only action while the Owner is waiting on a reply.
   let msg;
   if (band >= 90) {
     msg =
-      `🔴 Context at ${pctStr}% — very full; reclaim now to stay ahead of auto-compact. ` +
-      `Finish the immediate step, write continuation notes (update_task_continuation), then as ` +
-      `your LAST action either call clear_my_context (acknowledge:true) for a full reset if you're ` +
-      `at a clean boundary, OR compact_my_context if you must keep going mid-task (lighter — ` +
-      `preserves a summary). You choose which; don't stop mid-edit either way.`;
+      `🔴 Context at ${pctStr}% — very full; compact now to stay ahead of auto-compact. ` +
+      `First answer anything the Owner is waiting on and finish the immediate step. Then write ` +
+      `continuation notes (update_task_continuation) and call compact_my_context: it keeps a ` +
+      `summary of the conversation, the Owner's messages included. Don't clear on a nudge; ` +
+      `clear only when the Owner asks.`;
   } else if (band >= 80) {
     msg =
-      `🟠 Context at ${pctStr}%. Wrap up at the next clean boundary: write continuation notes ` +
-      `(update_task_continuation), then reclaim context — compact_my_context to preserve your ` +
-      `place and continue if you're mid-task, OR clear_my_context (acknowledge:true) for a fresh ` +
-      `reset if you're at a task boundary. Pick based on mid-task vs done.`;
+      `🟠 Context at ${pctStr}%. At the next clean point, after answering the Owner if they're ` +
+      `waiting on you, write continuation notes (update_task_continuation), then call ` +
+      `compact_my_context. Compact, not clear: a compact keeps the Owner's messages, a clear ` +
+      `keeps only your notes.`;
   } else {
     msg =
-      `🟡 Context at ${pctStr}% (≥${threshold}% nudge threshold). Aim for a clean stopping point ` +
-      `soon — when you reach one, write continuation notes (update_task_continuation), then either ` +
-      `compact_my_context (mid-task, keeps a summary so you continue) or clear_my_context ` +
-      `(acknowledge:true, at a boundary, for a full reset). You choose which and when — heads-up only.`;
+      `🟡 Context at ${pctStr}% (≥${threshold}% nudge threshold). Heads-up only: when you reach a ` +
+      `clean point, write continuation notes (update_task_continuation) and call ` +
+      `compact_my_context. Clear only if the Owner asks.`;
   }
 
   // Plain stdout → Claude Code surfaces it as additional context. Advisory only.
