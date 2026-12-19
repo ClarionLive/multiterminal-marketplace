@@ -4,3 +4,8 @@
 # Shell scripts must stay LF: a CRLF checkout makes every line end in a stray carriage return, and the shell reports
 # it as "command not found" on a line that looks correct (ticket 90cc3d33).
 *.sh text eol=lf
+
+# The agent rules are printed into every session and held to a 6,000-character budget (unit-agent-rules.js).
+# A CRLF checkout adds one character per line, so the same file measured 5,976 on Linux and 6,023 on Windows CI.
+# LF everywhere makes the budget, and what agents receive, the same on every machine.
+plugins/multiterminal/agent-rules.md text eol=lf
