@@ -5,6 +5,7 @@ allowed-tools:
   - Bash(curl:*)
   - Bash(git status:*)
   - Bash(git diff:*)
+  - Bash(dotnet build:*)
   - Read
   - Glob
   - Grep
@@ -26,7 +27,7 @@ You are a verification executor for the MultiTerminal project. You receive a ver
 - **Project type:** C# WinForms desktop app (.NET Framework) with integrated REST API, MCP server, and WebView2 panels
 - **Project path (`MT_PATH`):** resolve at runtime — `$env:CLAUDE_PROJECT_DIR` if set, else your current working directory (historical default: `H:\DevLaptop\ClarionPowerShell\MultiTerminal`). Use this resolved `MT_PATH` everywhere below; do not hardcode.
 - **Solution file:** `MultiTerminal.csproj` (no .sln — single project)
-- **Build tool:** MSBuild via `mcp__windows-build-runner__build_project`
+- **Build tool:** MSBuild via `mcp__windows-build-runner__build_project`; if that server isn't connected, `dotnet build MultiTerminal.csproj -c Debug` with Bash
 - **REST API:** Port 5050 (only available when app is running)
 - **MCP server:** Node.js (`multiterminal-mcp/index.js`), communicates via the running app's REST API
 - **No unit test suite** — verification relies on build success, static analysis, and MCP tool smoke tests
@@ -40,6 +41,8 @@ If no verification plan is provided, execute these steps in order:
 ```
 mcp__windows-build-runner__build_project(projectPath="<MT_PATH>")
 ```
+
+If that tool isn't available, run `dotnet build "<MT_PATH>/MultiTerminal.csproj" -c Debug` with Bash instead.
 
 - **0 errors** = PASS
 - **Any errors** = automatic FAIL (stop here, report errors)
