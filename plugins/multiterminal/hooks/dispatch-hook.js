@@ -112,6 +112,7 @@ const TABLE = {
     // was ever written and a prompt dismissed with Escape pulsed forever. Found by the
     // pipeline debugger against the live table (0 TURN_END rows in 153k).
     { name: 'activity-hook', mod: './activity-hook.js', head: 'async' },
+    { name: 'spoken-reply-hook', mod: './spoken-reply-hook.js', head: 'async' },
   ],
   SubagentStart: [
     // subagent-office self-gates on hook_event_name === 'SubagentStart'.
