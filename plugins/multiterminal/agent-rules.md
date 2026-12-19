@@ -34,7 +34,7 @@ A turn that starts `[MultiTerminal message from MultiTerminal to <you>]` (older 
 - `worktree_pruning`: its agentName is the assignee, not necessarily you, so decide by your cwd alone: if your cwd is inside worktreePath, leave at once with ExitWorktree(action="keep") (fallback: cd to repoRoot), no dirty check; otherwise ignore it. Better: ExitWorktree(action="keep") yourself before marking a task done.
 
 ## Context
-check_my_context shows how full you are. On a context nudge (70/80/90%): finish the step, write continuation notes, then compact_my_context mid-task or clear_my_context(acknowledge=true) at a clean boundary; never wipe mid-step. A next step not on your active task goes in its continueWith, or it is lost. Keep compact_my_context's focus to one sentence under ~400 characters (longer input is split and the /compact never runs); detail goes in continuation notes.
+check_my_context shows how full you are. On a context nudge (70/80/90%): answer the Owner if they're waiting, finish the step, write continuation notes, then compact_my_context. Clear only if the Owner asks, or as a helper given an unrelated job (off-task next step: continueWith). Keep compact_my_context's focus to one sentence under ~400 chars (longer input breaks the /compact); detail goes in continuation notes.
 
 ## Working
 - Explore existing code before building anything new.
