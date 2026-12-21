@@ -384,7 +384,7 @@
       "assertions": [
         "The list shows Clone or fork a GitHub repo",
         "Agent asks for the address, shows the license and explains clone vs fork",
-        "Agent asks which account and has the Owner press Create fork; it never switches GitHub login",
+        "Agent asks which account, then MultiTerminal asks the Owner and makes the fork; the link steps are only a fallback and it never switches GitHub login",
         "Files are inspected before checkout and the Owner is asked first",
         "git_repo_url is the original; nothing is committed or pushed"
       ]
