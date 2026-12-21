@@ -312,7 +312,7 @@ test('saved accounts: GitHub names only, never ids or tokens', async () => {
 });
 
 test('the instructions list saved accounts and do not send the Owner to choices that are not there', () => {
-  const doc = fs.readFileSync(path.join(__dirname, '..', 'references', 'github-clone.md'), 'utf8');
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'references', 'github-clone.md'), 'utf8').replace(/\r\n/g, '\n'); // a Windows checkout has CRLF
   const g4 = doc.slice(doc.indexOf('## G4'), doc.indexOf('## G5'));
   assert.ok(g4.length > 800);
   assert.match(g4, /HELPER accounts/);
@@ -353,7 +353,7 @@ test('fork: asks only this computer, and reports only its own words', async () =
 });
 
 test('the instructions use the MultiTerminal fork before the links', () => {
-  const doc = fs.readFileSync(path.join(__dirname, '..', 'references', 'github-clone.md'), 'utf8');
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'references', 'github-clone.md'), 'utf8').replace(/\r\n/g, '\n'); // a Windows checkout has CRLF
   const g4 = doc.slice(doc.indexOf('## G4'), doc.indexOf('## G5'));
   assert.ok(g4.indexOf('HELPER fork') > 0 && g4.indexOf('HELPER fork') < g4.indexOf('/fork\n'));
   assert.match(g4, /Never press that button/);
