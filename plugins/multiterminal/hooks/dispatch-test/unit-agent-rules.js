@@ -126,9 +126,11 @@ for (const source of ['startup', 'resume', 'clear', 'compact']) {
   ok(out.includes(RULES), `PM ${source}: the rules`);
   ok(out.includes(PM_HEADING) && out.includes('MULTITERMINAL_ROLE=project-manager') && out.includes('MULTITERMINAL_PROJECT_ID=10e3b419'),
     `PM ${source}: role line and project id`);
-  ok(out.includes('Coding work of MEDIUM size or more goes to MultiTerminal helpers (spawn_helper'), `PM ${source}: MEDIUM work goes to helpers`);
+  ok(out.includes('a subagent when the job is clear and just needs doing as told'), `PM ${source}: when a subagent fits`);
+  ok(out.includes('a MultiTerminal helper (spawn_helper) when you want a full terminal that gives feedback'), `PM ${source}: when a helper fits`);
+  ok(out.includes('Stay within the project\'s helper limit.'), `PM ${source}: the helper limit`);
   ok(out.includes('Do a SMALL fix yourself or with one subagent.'), `PM ${source}: SMALL work stays with the PM`);
-  ok(out.includes('Task-tool subagents are for lookups, searches, research and the pipeline\'s review gates.'), `PM ${source}: what subagents are for`);
+  ok(out.includes('Lookups, searches, research and the pipeline\'s review gates go to Task-tool subagents.'), `PM ${source}: what subagents are for`);
   ok(out.indexOf(PM_HEADING) > out.lastIndexOf(rulesLines[rulesLines.length - 1]), `PM ${source}: PM section after the rules`);
 }
 ok(run(start('startup'), { env: { ...PM, MULTITERMINAL_QUIET_START: 'true' } }).stdout.trimEnd().endsWith(QUIET_LAST_LINE),

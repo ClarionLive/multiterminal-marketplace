@@ -50,9 +50,8 @@ const QUIET_FOOTER = [
 
 // A project's PM, on every source, compaction included (Owner, 2026-12-02). The role line itself is
 // printed only by session-status-hook, which does not run after compaction, so a long-running PM lost
-// its role at its first compaction; the "SUBAGENTS" note in hooks.json and the old
-// "default to subagents" skill text then left it doing coding work itself or in subagents. This hook runs on
-// compact too, so the role and the helper rule come back with the rules. Same predicate as the
+// its role at its first compaction. This hook runs on compact too, so the role and the rule for choosing
+// between a subagent and a helper (Owner, 2026-12-21: it depends on the job) come back with the rules. Same predicate as the
 // identity block (projectManagerRoleLines), so the two can never disagree about who is a PM.
 const PM_HEADING = '## You are this project\'s PM';
 function pmLines(env) {
@@ -61,8 +60,8 @@ function pmLines(env) {
   return [
     PM_HEADING,
     ...role,
-    '- Coding work of MEDIUM size or more goes to MultiTerminal helpers (spawn_helper; project-management skill, 5.3b), one helper per ticket or independent slice, within the project\'s helper limit. Do a SMALL fix yourself or with one subagent.',
-    '- Task-tool subagents are for lookups, searches, research and the pipeline\'s review gates. The "SUBAGENTS" note does not override this.',
+    '- For coding work of MEDIUM size or more, choose per job (project-management skill, 5.3): a subagent when the job is clear and just needs doing as told; a MultiTerminal helper (spawn_helper) when you want a full terminal that gives feedback and may suggest something better, or the Owner wants to watch or steer it. Stay within the project\'s helper limit. Do a SMALL fix yourself or with one subagent.',
+    '- Lookups, searches, research and the pipeline\'s review gates go to Task-tool subagents.',
     '- Unsure what to do next after a compaction or resume: run /multiterminal:project-management.',
   ];
 }

@@ -4,12 +4,12 @@ How to run a team of **MultiTerminal helpers**: real terminals in their own dock
 
 ## Subagent or helper?
 
-A subagent is a **worker**; a helper is a **peer**. Which one a PM uses is decided by size (SKILL.md 5.3, "Choose by size"):
+A subagent is a **worker**; a helper is a **peer**. The PM chooses per job (SKILL.md 5.3, "Choose by the job"):
 
-- **MEDIUM or LARGE coding work goes to helpers**, one per ticket or independent slice. The Owner can watch and steer each one, and each has its own place on the board and its own worktree.
-- **Subagents are for the rest**: a SMALL job you hand off, research and lookups, and the pipeline's review gates. They are cheaper and faster, and return a structured result directly.
+- **A subagent does exactly what it was told.** Use one when the job is clear: SMALL or larger coding work with a settled plan, research and lookups, and the pipeline's review gates. It is cheaper and faster, and returns a structured result directly.
+- **A helper is a full terminal that gives feedback** on the work and may suggest something better. Use one when you want that, or the Owner wants to watch and steer. Each has its own place on the board and its own worktree.
 
-SMALL coding work stays with you or one subagent unless the Owner asks for a helper. Outside coding work, a helper is also the right choice when:
+SMALL coding work stays with you or one subagent unless the Owner asks for a helper. A helper is also the right choice when:
 
 1. The work **outlives your turn**.
 2. The Owner needs to **watch or steer** it in its own pane.
