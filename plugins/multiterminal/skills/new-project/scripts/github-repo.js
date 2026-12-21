@@ -3,6 +3,9 @@
  * The git half of the new-project wizard's "Clone or fork a GitHub repo" (ticket 5268da3a).
  *
  *   parse    <address>                        -> {owner, repo, url}
+ *   accounts                                  -> the GitHub accounts saved in MultiTerminal: names only
+ *   fork     <login> <address>                -> asks the Owner in a MultiTerminal window; on their yes
+ *                                                MultiTerminal forks the repo into that saved account
  *   fetch    <folder> <address> [--upstream <address>]
  *                                             -> downloads into <folder>/.git only, and reports
  *                                                what the repo contains. No file is written outside .git.
@@ -386,9 +389,77 @@ function checkoutRepo(dir, withoutAgentFiles, commit) {
   return { branch, commit: git(folder, ['rev-parse', 'HEAD']).trim(), files: files.length - leftOut.length, leftOut: leftOut.slice(0, 50).map(clean) };
 }
 
+/** Names only, whatever the reply carries: ids, tokens and token flags are dropped here. */
+function accountNames(reply) {
+  const list = reply && Array.isArray(reply.accounts) ? reply.accounts : [];
+  const seen = new Set();
+  const accounts = [];
+  for (const a of list) {
+    if (!a || String(a.provider || '').toLowerCase() !== 'github') continue;
+    const login = String(a.username || '').trim();
+    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login) || seen.has(login.toLowerCase())) continue;
+    seen.add(login.toLowerCase());
+    accounts.push({ name: clean(a.displayName).slice(0, 60) || login, login });
+  }
+  return { accounts };
+}
+
+async function savedAccounts(fetchImpl = fetch) {
+  let reply;
+  try {
+    const res = await fetchImpl('http://localhost:5050/api/source-accounts', { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) throw new Error(String(res.status));
+    reply = await res.json();
+  } catch {
+    throw new Refusal('MultiTerminal did not answer, so the saved accounts are not known.');
+  }
+  return accountNames(reply);
+}
+
+/**
+ * MultiTerminal asks the Owner and makes the fork; no login or token is ever seen here. The launch nonce
+ * says which pane is asking, and goes only to this computer's MultiTerminal.
+ */
+async function forkRepo(login, address, fetchImpl = fetch, env = process.env) {
+  const { owner, repo } = parseAddress(address);
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(String(login || ''))) throw new Refusal('That is not a GitHub account name.');
+  const nonce = env.MULTITERMINAL_LAUNCH_NONCE;
+  if (!nonce) throw new Refusal('This is not a MultiTerminal pane, so MultiTerminal cannot make the fork.');
+  let res;
+  try {
+    res = await fetchImpl('http://localhost:5050/api/github/fork', {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'content-type': 'application/json', 'X-MultiTerminal-Launch-Nonce': nonce },
+      body: JSON.stringify({ login, owner, repo }),
+      signal: AbortSignal.timeout(295000), // three minutes for the answer, then GitHub's copying
+    });
+  } catch (e) {
+    // Only a refused connection proves nothing was asked or made.
+    if (e && e.cause && e.cause.code === 'ECONNREFUSED') throw new Refusal('MultiTerminal did not answer, so nothing was made.');
+    throw new Refusal('The answer from MultiTerminal was lost. The fork may or may not have been made: check the account on GitHub.');
+  }
+  let body = null;
+  try { body = await res.json(); } catch { /* not JSON: handled below */ }
+  if (res.ok && body && ['done', 'copying', 'not_approved'].includes(body.result)) {
+    const out = { result: body.result, message: clean(body.message) };
+    if (body.result !== 'not_approved') {
+      const made = parseAddress(body.fullName);
+      if (made.owner.toLowerCase() !== login.toLowerCase()) throw new Refusal('The fork is not in the account that was chosen.');
+      out.fullName = `${made.owner}/${made.repo}`;
+    }
+    return out;
+  }
+  if (body && typeof body.detail === 'string' && body.detail) throw new Refusal(clean(body.detail));
+  if (res.status === 404) throw new Refusal('This MultiTerminal is too old to make forks.');
+  throw new Refusal('MultiTerminal could not make the fork.');
+}
+
 function main(argv) {
   const [cmd, ...rest] = argv;
   if (cmd === 'parse') return parseAddress(rest[0]);
+  if (cmd === 'accounts') return savedAccounts();
+  if (cmd === 'fork') return forkRepo(rest[0], rest[1]);
   if (cmd === 'fetch') {
     const i = rest.indexOf('--upstream');
     return fetchRepo(rest[0], parseAddress(rest[1]).url, i >= 0 ? parseAddress(rest[i + 1]).url : null);
@@ -400,16 +471,16 @@ function main(argv) {
     if (unknown) throw new Refusal(`Unknown option ${clean(unknown)}`);
     return checkoutRepo(rest[0], rest.includes('--without-agent-files'), i >= 0 ? rest[i + 1] : null);
   }
-  throw new Refusal('Use: parse <address> | fetch <folder> <address> [--upstream <address>] | show <folder> <number> | checkout <folder> --commit <sha> [--without-agent-files]');
+  throw new Refusal('Use: parse <address> | accounts | fork <login> <address> | fetch <folder> <address> [--upstream <address>] | show <folder> <number> | checkout <folder> --commit <sha> [--without-agent-files]');
 }
 
-module.exports = { parseAddress, fetchRepo, showFile, checkoutRepo, findClashes, badNames, gitEnv, clean, Refusal };
+module.exports = { parseAddress, accountNames, savedAccounts, forkRepo, fetchRepo, showFile, checkoutRepo, findClashes, badNames, gitEnv, clean, Refusal };
 
 if (require.main === module) {
-  try {
-    console.log(JSON.stringify(main(process.argv.slice(2)), null, 2));
-  } catch (e) {
-    console.log(JSON.stringify({ error: clean(e.message) }, null, 2));
-    process.exitCode = 1;
-  }
+  (async () => main(process.argv.slice(2)))().then(
+    (out) => console.log(JSON.stringify(out, null, 2)),
+    (e) => {
+      console.log(JSON.stringify({ error: clean(e.message) }, null, 2));
+      process.exitCode = 1;
+    });
 }

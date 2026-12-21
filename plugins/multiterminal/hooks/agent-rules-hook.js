@@ -22,6 +22,9 @@
  * The rules file is read relative to THIS file, never the cwd: the old multiterminal-rules.md was
  * read from the launch folder and so existed only in sessions launched in the MT repo.
  *
+ * A project's PM also gets its role line and the helper rule after the rules (pmLines below), on
+ * every source including compaction, because the identity block that carries the role does not.
+ *
  * Silent in a ClarionAssistant tab (messaging only; .claude/rules/ca-embedded-sessions.md) and in
  * a session that is not an MT terminal (no MULTITERMINAL_NAME). Those are the only silences: in an
  * MT session a missing, unreadable or empty rules file prints one warning (stdout and stderr)
@@ -31,7 +34,7 @@
 const fs = require('fs');
 const path = require('path');
 const { isClarionEmbedded } = require('./embedded-session.js');
-const { isQuietStart } = require('./session-status-hook.js');
+const { isQuietStart, projectManagerRoleLines } = require('./session-status-hook.js');
 
 const RULES_PATH = path.join(__dirname, '..', 'agent-rules.md');
 
@@ -44,6 +47,24 @@ const QUIET_FOOTER = [
   '## Quiet start',
   "Quiet start is on for this project. Nothing above asks you to act before the user speaks: wait for the user's first message and act on that.",
 ];
+
+// A project's PM, on every source, compaction included (Owner, 2026-12-02). The role line itself is
+// printed only by session-status-hook, which does not run after compaction, so a long-running PM lost
+// its role at its first compaction. This hook runs on compact too, so the role and the rule for choosing
+// between a subagent and a helper (Owner, 2026-12-21: it depends on the job) come back with the rules. Same predicate as the
+// identity block (projectManagerRoleLines), so the two can never disagree about who is a PM.
+const PM_HEADING = '## You are this project\'s PM';
+function pmLines(env) {
+  const role = projectManagerRoleLines(env);
+  if (role.length === 0) return [];
+  return [
+    PM_HEADING,
+    ...role,
+    '- For coding work of MEDIUM size or more, choose per job (project-management skill, 5.3): a subagent when the job is clear and just needs doing as told; a MultiTerminal helper (spawn_helper) when you want a full terminal that gives feedback and may suggest something better, or the Owner wants to watch or steer it. Stay within the project\'s helper limit. Do a SMALL fix yourself or with one subagent.',
+    '- Lookups, searches, research and the pipeline\'s review gates go to Task-tool subagents.',
+    '- Unsure what to do next after a compaction or resume: run /multiterminal:project-management.',
+  ];
+}
 
 const LOAD_FAILURE_MARK = 'MultiTerminal agent rules could not be loaded';
 
@@ -76,11 +97,13 @@ function run(hookData, deps = {}) {
   const out = [];
   if (helperFirst) out.push(HELPER_HEADER, '');
   out.push(rules);
+  const pm = pmLines(env);
+  if (pm.length) out.push('', ...pm);
   if (quiet) out.push('', ...QUIET_FOOTER);
   return { exitCode: 0, stdout: out.join('\n') + '\n' };
 }
 
-module.exports = { run, RULES_PATH, RULES_BUDGET_CHARS, HELPER_HEADER, QUIET_FOOTER, LOAD_FAILURE_MARK };
+module.exports = { run, RULES_PATH, RULES_BUDGET_CHARS, HELPER_HEADER, QUIET_FOOTER, LOAD_FAILURE_MARK, PM_HEADING };
 
 if (require.main === module) {
   (async () => {

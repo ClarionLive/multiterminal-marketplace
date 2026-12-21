@@ -4,9 +4,12 @@ How to run a team of **MultiTerminal helpers**: real terminals in their own dock
 
 ## Subagent or helper?
 
-A subagent is a **worker**; a helper is a **peer**. Default to subagents: they are cheaper and faster, and they return a structured result directly.
+A subagent is a **worker**; a helper is a **peer**. The PM chooses per job (SKILL.md 5.3, "Choose by the job"):
 
-Spawn a helper only when at least one of these holds:
+- **A subagent does exactly what it was told.** Use one when the job is clear: SMALL or larger coding work with a settled plan, research and lookups, and the pipeline's review gates. It is cheaper and faster, and returns a structured result directly.
+- **A helper is a full terminal that gives feedback** on the work and may suggest something better. Use one when you want that, or the Owner wants to watch and steer. Each has its own place on the board and its own worktree.
+
+SMALL coding work stays with you or one subagent unless the Owner asks for a helper. A helper is also the right choice when:
 
 1. The work **outlives your turn**.
 2. The Owner needs to **watch or steer** it in its own pane.
@@ -14,7 +17,7 @@ Spawn a helper only when at least one of these holds:
 4. It needs its **own environment**: a different worktree, working directory or process state. A subagent inherits yours.
 5. You need something that can **disagree** with you.
 
-A helper used as a mere worker is strictly worse than a subagent. It takes a full session to boot and then does what a subagent could have done in one call.
+Don't spawn a helper for a lookup or a few read-only commands: it takes a full session to boot and does what a subagent could do in one call.
 
 ## Spawn
 
@@ -31,6 +34,7 @@ spawn_helper(
 - **Success means the pane exists, not that the helper is running.** It boots in roughly 10–30s. It does not run `/session-start`, so don't wait for a menu.
 - **The helper fetches its own job.** Its SessionStart hook tells it to call `get_my_spawn_job` first, and MultiTerminal logs `Initial prompt for <name> was collected by the helper Ns after the spawn` as the receipt. Nothing is typed into the pane, and line breaks are kept (max 16,000 chars).
 - **Spawning several at once is fine.** 15/15 jobs were collected across five bursts of 3 simultaneous spawns (task 8b270b37). Expect one helper per burst to take about 30s, and the rest 12–17s.
+- **The project has a helper limit** ("Max helpers at once"). What to do when `spawn_helper` refuses at it is in SKILL.md 5.3: queue the work, never retry in a loop.
 
 To put a helper on the board, `add_helper(taskId, helper, addedBy)` and `assign_checklist_item` for its items.
 
@@ -50,7 +54,8 @@ Files to read first: [from the CLAUDE.md task-file guide].
 Standing rules:
 - Drive your items coding → testing with a structured completion report on each. Never mark items done.
 - Commit your work on the task branch before moving an item to testing.
-- Message [your name] only for: (a) a real blocker, (b) the plan needs revision, (c) all your items are in testing, (d) scope that needs a new ticket.
+- Full test runs: one at a time across the team. Before a full run, ask [your name] for a turn and wait for the go; use filtered tests while coding.
+- Message [your name] only for: (a) a real blocker, (b) the plan needs revision, (c) all your items are in testing, (d) scope that needs a new ticket, (e) your turn for a full test run.
 - When all your items are in testing, send [your name] ONE message with priority "high": the item indices and the commit hash(es).
 - If get_my_spawn_job ever says "already collected" and you have no memory of the job, do NOT guess. Message [your name] and ask.
 

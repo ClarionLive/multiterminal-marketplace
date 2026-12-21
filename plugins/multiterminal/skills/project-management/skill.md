@@ -97,13 +97,13 @@ Assess task size before entering any workflow:
 | Tier | Scope | Agents | Review | Kanban Ticket | Specialists |
 |------|-------|--------|--------|---------------|-------------|
 | **SMALL** | 1-2 files, obvious fix | 1 subagent (or do it yourself) | Pipeline (4 agents) | Optional | Pipeline agents |
-| **MEDIUM** | 3-5 files, clear plan | 1-2 coding agents | Pipeline (4 agents) | Recommended | Test Designer + Pipeline agents |
-| **LARGE** | Many files, needs design | Full team (2-3 coding + reviewer) | Pipeline (4 agents) | Required | All (DA, Test Designer + Pipeline agents) |
+| **MEDIUM** | 3-5 files, clear plan | 1-2 coding agents, subagents or helpers (5.3) | Pipeline (4 agents) | Recommended | Test Designer + Pipeline agents |
+| **LARGE** | Many files, needs design | Full team (2-3 coding agents, subagents or helpers, 5.3) | Pipeline (4 agents) | Required | All (DA, Test Designer + Pipeline agents) |
 
 **Default to SMALL.** Examples: typo fix, button handler, color change = SMALL. New dialog, new endpoint = MEDIUM. New panel, new service layer = LARGE.
 
 **Several tickets at once (Owner rule, 2026-10-04):** when the Owner hands you two or more tickets, size each one, then run the independent ones **in parallel**:
-- **One agent per ticket.** Use a 5.3a subagent with `isolation: "worktree"`, or a 5.3b helper when the 5.3 table calls for one.
+- **One agent per ticket.** Use a 5.3a subagent with `isolation: "worktree"`, or a 5.3b helper when the job calls for one (see "Choose by the job" in 5.3).
 - **Own build output.** Give each agent its own build output folder wherever the build writes to a shared folder (in the MultiTerminal repo, `-p:SharedStagedPath=<per-ticket folder>`), so parallel builds never overwrite each other.
 - **One ticket each, end to end.** Each agent does its ticket's recon, plan, code, tests and commit on its own branch. It never merges, pushes or marks anything done.
 
@@ -315,7 +315,13 @@ There are two kinds of team, and they are not interchangeable:
 | Cost | Cheap, fast | A full session each; ~10–30s to boot |
 | Ends | Shutdown protocol | `close_helper` (from the pane that spawned it), or the Owner |
 
-**Default to 5.3a.** Use 5.3b only when the work must outlive your turn, the Owner wants to watch or steer it, it needs its own board identity or environment, or you need an agent that can disagree with you.
+**Choose by the job (Owner rule, 2026-12-21).** It depends on the project, and the PM decides:
+- **5.3a subagent** when the job is clear and just needs doing: it does exactly what you told it. Fine at any size, and always right for research, lookups and the pipeline's review gates (Step 8 stays subagents).
+- **5.3b helper** when you want a full terminal that gives feedback on the work and may suggest something better, or the Owner wants to watch or steer it. Also when the work must outlive your turn, or needs its own board identity or environment. One helper per ticket or independent slice.
+
+If the Owner asks for one or the other, do that. This rule outlives a compaction: the PM section of the agent rules repeats it. If you find you have been coding MEDIUM or larger work yourself, stop at the next clean point and hand the rest over.
+
+**The project has a helper limit.** "Max helpers at once" (default 4) is set in MT Settings, the New Project window and the project's settings. Plan the team within it: count the helpers already running, and if the work needs more slices than the limit allows, queue the rest. When `spawn_helper` refuses at the limit (it says how many are running), don't retry in a loop: hand the queued work to the next helper that finishes, or close a finished one with `close_helper` and spawn then. If the Owner asked for helpers, don't switch to subagents without telling them.
 
 **If `TeamCreate` is not available in this session** (Claude Code's agent teams feature is not enabled), 5.3a still works without it: spawn the subagents with the Task/Agent tool and no `team_name`, and collect their results directly. Don't switch to helpers just because `TeamCreate` is missing.
 
@@ -344,7 +350,7 @@ Task(subagent_type="general-purpose", team_name="task-[id]", name="Agent [Name]"
 **Read `references/helper-teams.md` first.** It has the spawn call, the job template, what to do on `spawn_failed`, and how to shut the team down.
 
 1. `assign_checklist_item` for each item, and `add_helper(taskId, helper, addedBy)` for each helper.
-2. `spawn_helper(agentName, spawnerName=<your name>, projectId, initialPrompt=<filled job template>)` for each helper. Spawning them together is fine. **Record the `terminalName` from each result**, because a reused name comes back suffixed.
+2. `spawn_helper(agentName, spawnerName=<your name>, projectId, initialPrompt=<filled job template>)` for each helper. Spawning them together is fine, up to the project's helper limit (5.3). **Record the `terminalName` from each result**, because a reused name comes back suffixed. If a spawn is refused at the limit, queue that work for the next helper that finishes (or close a finished one with `close_helper`); never retry in a loop.
 3. The job must be **self-contained**: the helper has none of your context.
 
 ### 5.4: Record State
